@@ -45,13 +45,12 @@ export class ProgramManager implements ProgramManagerInterface {
 	readonly #raterOwned: boolean
 	readonly #engineOwned: boolean
 	readonly #validate: boolean
-	readonly #labels: Readonly<Record<string, string>> | undefined
 	#destroyed = false
 
 	/**
 	 * Creates one manager and compiles every seed definition in order.
 	 *
-	 * @param options - Optional injected qualifier, rater, engine, seed programs, validation, labels, and emitter hooks
+	 * @param options - Optional injected qualifier, rater, engine, seed programs, validation, and emitter hooks
 	 * @throws {@link ProgramError} Thrown when a seed definition fails to compile,
 	 * after the manager destroys whatever it had already compiled.
 	 */
@@ -60,7 +59,6 @@ export class ProgramManager implements ProgramManagerInterface {
 			...(options?.on === undefined ? {} : { on: options.on }),
 			...(options?.error === undefined ? {} : { error: options.error }),
 		})
-		this.#labels = options?.labels
 		this.#engineOwned = options?.engine === undefined
 		this.#qualifierOwned = options?.qualifier === undefined
 		this.#raterOwned = options?.rater === undefined
@@ -195,8 +193,8 @@ export class ProgramManager implements ProgramManagerInterface {
 	 *
 	 * @remarks
 	 * The compiled program borrows the manager's shared qualifier, rater, and reason
-	 * engine, and inherits the manager's `validate` and `labels` options. After
-	 * appending the program, the `add` event fires with its id.
+	 * engine, and inherits the manager's `validate` option. After appending the
+	 * program, the `add` event fires with its id.
 	 *
 	 * @param definition - The authored program definition to compile
 	 * @returns The compiled program
@@ -233,7 +231,6 @@ export class ProgramManager implements ProgramManagerInterface {
 			rater: this.#rater,
 			engine: this.#engine,
 			validate: this.#validate,
-			...(this.#labels === undefined ? {} : { labels: this.#labels }),
 		})
 		this.#programs.push(program)
 		this.#emitter.emit('add', program.id)

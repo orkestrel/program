@@ -22,16 +22,24 @@ import {
 	literalOf,
 	objectOf,
 	recordOf,
+	unionOf,
 	whereOf,
 } from '@orkestrel/contract'
 import {
 	isEligibility,
-	isPremise,
+	isMessageSlot,
 	isQualificationDefinition,
 	isQualificationResult,
 } from '@orkestrel/qualifier'
 import { isRatingDefinition, isRatingResult } from '@orkestrel/rater'
-import { isCheckState, isContractShape, isFieldPath, isLogicalDefinition } from '@orkestrel/reason'
+import {
+	isCheckResult,
+	isCheckState,
+	isContractShape,
+	isFieldPath,
+	isLogicalDefinition,
+	isReasonRefusal,
+} from '@orkestrel/reason'
 import { STATUSES } from './constants.js'
 
 /**
@@ -181,7 +189,8 @@ export function isProgramSums(value: unknown): value is Readonly<Record<string, 
  *
  * @remarks
  * Unknown members and class instances are admitted. Arrays are refused.
- * Optional `scope` and `message` members may be absent or `undefined`.
+ * Optional `scope` and `message` members may be absent or `undefined`. Each
+ * message slot and check result is checked in full.
  *
  * @param value - The candidate value
  * @returns True if every published determination member conforms; false otherwise
@@ -190,7 +199,7 @@ export function isProgramSums(value: unknown): value is Readonly<Record<string, 
  * ```ts
  * import { isDetermination } from '@orkestrel/program'
  *
- * isDetermination({ id: 'audit', effect: 'notice', state: 'met', premises: [] }) // true
+ * isDetermination({ id: 'audit', effect: 'notice', state: 'met', checks: [] }) // true
  * ```
  */
 export const isDetermination: Guard<Determination> = objectOf(
@@ -199,8 +208,8 @@ export const isDetermination: Guard<Determination> = objectOf(
 		effect: isProgramEffect,
 		state: isCheckState,
 		scope: isString,
-		message: isString,
-		premises: arrayOf(isPremise),
+		message: arrayOf(unionOf(isString, isMessageSlot)),
+		checks: arrayOf(isCheckResult),
 	},
 	['scope', 'message'],
 )
@@ -299,7 +308,7 @@ export const isProgramResult: Guard<ProgramResult> = objectOf(
 		determinations: arrayOf(isDetermination),
 		success: isBoolean,
 		trace: arrayOf(isString),
-		errors: arrayOf(isString),
+		refusals: arrayOf(isReasonRefusal),
 		faults: arrayOf(isAuditFault),
 		repairs: arrayOf(isAuditFault),
 		defaulted: arrayOf(isFieldPath),
@@ -337,7 +346,7 @@ export const isAggregateResult: Guard<AggregateResult> = objectOf({
 	sums: isProgramSums,
 	success: isBoolean,
 	trace: arrayOf(isString),
-	errors: arrayOf(isString),
+	refusals: arrayOf(isReasonRefusal),
 	faults: arrayOf(isAuditFault),
 	repairs: arrayOf(isAuditFault),
 	defaulted: arrayOf(isFieldPath),

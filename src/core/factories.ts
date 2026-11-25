@@ -22,7 +22,7 @@ import { ProgramManager } from './programs/ProgramManager.js'
  * and rater it creates; injected dependencies remain caller-owned.
  *
  * @param definition - The authored program definition
- * @param options - Optional injected qualifier, rater, engine, validation, labels, and emitter hooks
+ * @param options - Optional injected qualifier, rater, engine, validation, and emitter hooks
  * @returns A {@link ProgramInterface}
  *
  * @example Compile a program and a manager
@@ -55,7 +55,7 @@ export function createProgram(
  * them into every compiled program, so a batch of definitions shares one engine.
  * Seed definitions are compiled in order.
  *
- * @param options - Optional injected qualifier, rater, engine, seed programs, validation, labels, and emitter hooks
+ * @param options - Optional injected qualifier, rater, engine, seed programs, validation, and emitter hooks
  * @returns A {@link ProgramManagerInterface}
  *
  * @example

@@ -30,6 +30,14 @@ export const DISPOSITIONS: readonly Disposition[] = Object.freeze([
 /** Lists every `ProgramEffect` literal, the source the determination shape reads. */
 export const PROGRAM_EFFECTS: readonly ProgramEffect[] = Object.freeze(['notice', 'limit'])
 
+/** Lists every part that opens a refusal's `path`, in run order — the source the union derives from. */
+export const PROGRAM_PARTS = Object.freeze([
+	'qualification',
+	'rating',
+	'authority',
+	'aggregate',
+] as const)
+
 /** Maps each global eligibility to its deterministic authority disposition. */
 export const ELIGIBILITY_DISPOSITIONS: Readonly<Record<Eligibility, Disposition>> = Object.freeze({
 	eligible: 'approved',

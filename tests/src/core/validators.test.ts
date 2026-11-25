@@ -21,6 +21,7 @@ import {
 	isTally,
 } from '@src/core'
 import {
+	DETERMINATION,
 	buildProgramDepth,
 	baseLine,
 	batchAggregateProgramDefinition,
@@ -237,13 +238,15 @@ describe('validators', () => {
 				id: 'audit',
 				effect: 'notice',
 				state: 'met',
-				premises: [],
+				checks: [],
 				extra: true,
 			}
 			expect(isDetermination(determination)).toBe(true)
 			expect(isDetermination(createResultClass(determination))).toBe(true)
 			expect(isDetermination({ ...determination, scope: undefined, message: undefined })).toBe(true)
-			expect(isDetermination({ ...determination, scope: 'base', message: 'Applied' })).toBe(true)
+			const message = ['Applied to ', { field: ['id'], actual: undefined }]
+			expect(isDetermination({ ...determination, scope: 'base', message })).toBe(true)
+			expect(isDetermination(DETERMINATION)).toBe(true)
 		})
 
 		it('refuses every malformed member and arrays', () => {
@@ -251,14 +254,16 @@ describe('validators', () => {
 				id: 'audit',
 				effect: 'notice',
 				state: 'met',
-				premises: [],
+				checks: [],
 			}
 			expect(isDetermination({ ...determination, id: 1 })).toBe(false)
 			expect(isDetermination({ ...determination, effect: 'condition' })).toBe(false)
 			expect(isDetermination({ ...determination, state: 'yes' })).toBe(false)
 			expect(isDetermination({ ...determination, scope: 1 })).toBe(false)
-			expect(isDetermination({ ...determination, message: 1 })).toBe(false)
-			expect(isDetermination({ ...determination, premises: [{ state: 'yes' }] })).toBe(false)
+			expect(isDetermination({ ...determination, message: 'Applied' })).toBe(false)
+			expect(isDetermination({ ...determination, message: [{ field: ['id'] }] })).toBe(false)
+			expect(isDetermination({ ...determination, checks: [{ state: 'yes' }] })).toBe(false)
+			expect(isDetermination({ ...determination, checks: undefined })).toBe(false)
 			expect(isDetermination([])).toBe(false)
 		})
 
@@ -321,7 +326,7 @@ describe('validators', () => {
 			expect(isTally({ ...tally, sums: { premium: '100' } })).toBe(false)
 			expect(isTally([])).toBe(false)
 			expect(isTally({ key: 'east', count: 1, sums: {} })).toBe(true)
-			expect(isTally({ id: 'audit', effect: 'notice', state: 'met', premises: [] })).toBe(false)
+			expect(isTally({ id: 'audit', effect: 'notice', state: 'met', checks: [] })).toBe(false)
 		})
 
 		it('refuses every hostile value without throwing', () => {
@@ -403,7 +408,9 @@ describe('validators', () => {
 			expect(isProgramResult({ ...result, determinations: [{}] })).toBe(false)
 			expect(isProgramResult({ ...result, success: 'yes' })).toBe(false)
 			expect(isProgramResult({ ...result, trace: [1] })).toBe(false)
-			expect(isProgramResult({ ...result, errors: [1] })).toBe(false)
+			expect(isProgramResult({ ...result, refusals: [1] })).toBe(false)
+			expect(isProgramResult({ ...result, refusals: [{ cause: 'tired' }] })).toBe(false)
+			expect(isProgramResult({ ...result, refusals: undefined })).toBe(false)
 			expect(isProgramResult([])).toBe(false)
 			program.destroy()
 		})
@@ -457,7 +464,9 @@ describe('validators', () => {
 			expect(isAggregateResult({ ...result, sums: { amount: '1' } })).toBe(false)
 			expect(isAggregateResult({ ...result, success: 'yes' })).toBe(false)
 			expect(isAggregateResult({ ...result, trace: [1] })).toBe(false)
-			expect(isAggregateResult({ ...result, errors: [1] })).toBe(false)
+			expect(isAggregateResult({ ...result, refusals: [1] })).toBe(false)
+			expect(isAggregateResult({ ...result, refusals: [{ cause: 'tired' }] })).toBe(false)
+			expect(isAggregateResult({ ...result, refusals: undefined })).toBe(false)
 			expect(isAggregateResult([])).toBe(false)
 			program.destroy()
 		})

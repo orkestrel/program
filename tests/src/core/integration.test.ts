@@ -1,9 +1,24 @@
 import { describe, expect, it } from 'vitest'
 import * as barrel from '@src/core'
-import { createProgram, createProgramManager } from '@src/core'
+import {
+	aggregateResultContract,
+	createProgram,
+	createProgramManager,
+	isAggregateResult,
+	isProgramResult,
+	PROGRAM_PARTS,
+	programResultContract,
+	projectAggregateResult,
+	projectProgramResult,
+} from '@src/core'
 import { createQualifier } from '@orkestrel/qualifier'
 import { createRater } from '@orkestrel/rater'
+import { REASON_REFUSAL_CAUSES } from '@orkestrel/reason'
 import {
+	FAULTED_PROGRAMS,
+	PASSED_PROGRAMS,
+	REFUSED_PROGRAMS,
+	UNREAD_PROGRAMS,
 	buildCarrierProgram,
 	createRecordingRater,
 	createRecordingEngine,
@@ -13,6 +28,7 @@ import {
 	ineligibleSubject,
 	referralProgramDefinition,
 	referralSubject,
+	scanOwnedTexts,
 	scopedProgramDefinition,
 	standardProgramDefinition,
 } from '../../setup.js'
@@ -157,6 +173,105 @@ describe('integration', () => {
 			expect(denied.rating).toBeUndefined()
 			expect(denied.disposition).toBe('denied')
 			program.destroy()
+		})
+	})
+
+	describe('every refused run names a cause', () => {
+		it('runs every cause', () => {
+			expect(Object.keys(REFUSED_PROGRAMS).sort()).toEqual([...REASON_REFUSAL_CAUSES].sort())
+		})
+
+		it.each(REASON_REFUSAL_CAUSES)('%s, under its part', (cause) => {
+			const { result } = REFUSED_PROGRAMS[cause]()
+			expect(result.success).toBe(false)
+			expect('disposition' in result).toBe(false)
+			expect(result.refusals.map((refusal) => refusal.cause)).toContain(cause)
+			const parts: readonly string[] = PROGRAM_PARTS
+			expect(result.refusals.filter(({ path }) => !parts.includes(path?.[0] ?? ''))).toEqual([])
+			expect(isProgramResult(result)).toBe(true)
+		})
+
+		it("keeps a part's own path after the part, and the part's own result as it came", () => {
+			const pass = REFUSED_PROGRAMS.supplied().result
+			expect(pass.refusals).toEqual([
+				{ cause: 'supplied', path: ['qualification', 'gates'], key: 'blocked' },
+			])
+			const line = REFUSED_PROGRAMS.source().result
+			expect(line.refusals.map((refusal) => refusal.path)).toEqual([['rating', 'line']])
+			if ('subjects' in pass || 'subjects' in line) throw new Error('Expected single results')
+			expect(pass.qualification.refusals[0]?.path).toEqual(['gates'])
+			expect(line.rating?.refusals[0]?.path).toEqual(['line'])
+			expect(line.rating?.lines[0]?.worksheet.refusals[0]?.path).toBeUndefined()
+		})
+
+		it.each(UNREAD_PROGRAMS)('$name is unread, and no question for anyone', ({ run, refusals }) => {
+			const { result } = run()
+			expect(result.refusals).toEqual(refusals)
+			expect(result.faults).toEqual([])
+			expect(result.success).toBe(false)
+			expect('disposition' in result).toBe(false)
+		})
+
+		it('a faulted input is a fault and nothing else', () => {
+			for (const run of FAULTED_PROGRAMS) {
+				const { result } = run()
+				expect(result.faults).not.toEqual([])
+				expect(result.refusals).toEqual([])
+				expect(result.success).toBe(false)
+			}
+		})
+	})
+
+	describe('the ownership proof: a result holds no sentence of this package', () => {
+		it('every text of a passing run is one it read', () => {
+			for (const run of PASSED_PROGRAMS) {
+				const passed = run()
+				expect(passed.result.success).toBe(true)
+				expect(scanOwnedTexts(passed)).toEqual([])
+			}
+			const parts = PASSED_PROGRAMS.flatMap((run) => run().result.determinations).flatMap(
+				({ message }) => message ?? [],
+			)
+			expect(parts.filter((part) => typeof part === 'string')).not.toEqual([])
+			expect(parts.filter((part) => typeof part !== 'string')).not.toEqual([])
+		})
+
+		it('every text of a faulted run, and of an unread one, is one it read', () => {
+			for (const run of FAULTED_PROGRAMS) expect(scanOwnedTexts(run())).toEqual([])
+			for (const { run } of UNREAD_PROGRAMS) expect(scanOwnedTexts(run())).toEqual([])
+		})
+
+		it.each(REASON_REFUSAL_CAUSES)('every text of a run refused as %s is one it read', (cause) => {
+			const refused = REFUSED_PROGRAMS[cause]()
+			expect(scanOwnedTexts(refused)).toEqual([])
+			const messages = refused.result.refusals.flatMap((refusal) => refusal.message ?? [])
+			expect(messages).toEqual(refused.thrown === undefined ? [] : [refused.thrown])
+		})
+
+		it('every result crosses as its projection', () => {
+			const runs = [
+				...PASSED_PROGRAMS,
+				...FAULTED_PROGRAMS,
+				...UNREAD_PROGRAMS.map(({ run }) => run),
+				...REASON_REFUSAL_CAUSES.map((cause) => REFUSED_PROGRAMS[cause]),
+			]
+			for (const run of runs) {
+				const { result } = run()
+				const faults =
+					'subjects' in result
+						? aggregateResultContract.audit(projectAggregateResult(result))
+						: programResultContract.audit(projectProgramResult(result))
+				expect(faults).toEqual([])
+				expect('subjects' in result ? isAggregateResult(result) : isProgramResult(result)).toBe(
+					true,
+				)
+			}
+		})
+
+		it('the barrel exports no name that renders, interpolates, or decides', () => {
+			const names = Object.keys(barrel)
+			expect(names.filter((name) => /^(?:render|interpolate)/.test(name))).toEqual([])
+			expect(names.filter((name) => /decision/i.test(name))).toEqual([])
 		})
 	})
 

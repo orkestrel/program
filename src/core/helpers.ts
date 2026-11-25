@@ -7,9 +7,11 @@ import type {
 } from '@orkestrel/qualifier'
 import type { LineDefinition, RatingDefinition, RatingResult } from '@orkestrel/rater'
 import type {
+	CheckResult,
 	LogicalDefinition,
 	LogicalResult,
 	ReasonInterface,
+	ReasonRefusal,
 	ReasonValidationResult,
 	ShapeScan,
 	Subject,
@@ -27,14 +29,17 @@ import type {
 	NoticeInput,
 	ProgramDefinition,
 	ProgramInput,
+	ProgramPart,
 	ProgramResult,
 	Status,
 	Tally,
 } from './types.js'
 import {
+	attempt,
 	booleanShape,
-	describeFaults,
+	isArray,
 	isFiniteNumber,
+	isObject,
 	isRecord,
 	isString,
 	numberShape,
@@ -44,14 +49,15 @@ import {
 	stringShape,
 } from '@orkestrel/contract'
 import {
+	collectPassRefusals,
 	describeUnknownTokens,
 	findMessageTokens,
 	findRule,
-	interpolateMessage,
 	isQualifierError,
+	projectMessageSlot,
 	projectQualificationResult,
-	ruleToPremises,
 	scanDefinitionShape,
+	splitMessage,
 } from '@orkestrel/qualifier'
 import { isRaterError, projectRatingResult } from '@orkestrel/rater'
 import {
@@ -64,6 +70,9 @@ import {
 	formatField,
 	isReasonError,
 	isReasonValidationResult,
+	nestRefusals,
+	projectCheck,
+	projectRefusal,
 	projectValue,
 	scanShape,
 	scanShapeConclusions,
@@ -224,18 +233,19 @@ export function eligibilityToDisposition(eligibility: Eligibility): Disposition 
  *
  * @remarks
  * Notices are program output only — they never affect eligibility, status, line
- * selection, or the disposition. Each message interpolates against the original
- * subject.
+ * selection, or the disposition. Each message is split at its tokens, and each
+ * slot holds the raw value the subject holds there.
  *
  * @param notices - The authored notices
- * @param subject - The original subject notices interpolate against
+ * @param subject - The subject the notices' tokens read
  * @returns A fresh list of notice determinations
  *
  * @example
  * ```ts
  * import { buildNoticeDeterminations } from '@orkestrel/program'
  *
- * buildNoticeDeterminations([{ id: 'min', message: 'Minimum applies' }], { id: 'r1' })
+ * buildNoticeDeterminations([{ id: 'min', message: 'Minimum for {{id}}' }], { id: 'r1' })[0]?.message
+ * // ['Minimum for ', { field: ['id'], actual: 'r1' }]
  * ```
  */
 export function buildNoticeDeterminations(
@@ -247,8 +257,8 @@ export function buildNoticeDeterminations(
 		effect: 'notice',
 		state: 'met',
 		...(notice.scope === undefined ? {} : { scope: notice.scope }),
-		message: interpolateMessage(notice.message, subject),
-		premises: [],
+		message: splitMessage(notice.message, subject),
+		checks: [],
 	}))
 }
 
@@ -259,15 +269,14 @@ export function buildNoticeDeterminations(
  * Fires for both the per-subject authority and the batch aggregate gates — both
  * are plain {@link LogicalDefinition} definitions with no program-authored ruling map, so a
  * fired rule's own `description` (from `@orkestrel/reason`) is the message
- * template, interpolated against the working record the definition ran against.
- * Rich premises reuse the qualifier's {@link ruleToPremises}. A rule that never
- * fires produces no determination — program has no authored ruling map to keep
- * evidence for.
+ * template, split at its tokens against the working record the definition ran
+ * against. `checks` is the rule result's own. A rule that never fires produces
+ * no determination, and neither does a fired rule the definition does not hold,
+ * which {@link collectLogicalRefusals} refuses.
  *
  * @param definition - The authority or aggregate-gate logical definition
  * @param result - The evaluated logical result
  * @param working - The working record the definition ran against
- * @param labels - Optional field-to-label overrides, keyed by dot-joined field
  * @returns A fresh list of `limit` determinations
  *
  * @example
@@ -281,24 +290,22 @@ export function buildLimitDeterminations(
 	definition: LogicalDefinition,
 	result: LogicalResult,
 	working: Readonly<Record<string, unknown>>,
-	labels?: Readonly<Record<string, string>>,
 ): readonly Determination[] {
-	const output: Determination[] = []
-	for (const entry of result.rules) {
-		if (entry.state !== 'met') continue
-		const rule = findRule(definition, entry.id)
-		if (rule === undefined) continue
-		output.push({
-			id: entry.id,
-			effect: 'limit',
-			state: 'met',
-			...(rule.description === undefined
-				? {}
-				: { message: interpolateMessage(rule.description, working) }),
-			premises: ruleToPremises(rule, entry, labels),
-		})
-	}
-	return output
+	return result.rules.flatMap((entry): readonly Determination[] => {
+		const rule = entry.state === 'met' ? findRule(definition, entry.id) : undefined
+		if (rule === undefined) return []
+		return [
+			{
+				id: entry.id,
+				effect: 'limit',
+				state: 'met',
+				...(rule.description === undefined
+					? {}
+					: { message: splitMessage(rule.description, working) }),
+				checks: [...entry.checks],
+			},
+		]
+	})
 }
 
 /**
@@ -337,14 +344,15 @@ export function buildOutcomeProjection(result: ProgramResult): Readonly<Record<s
  *
  * @remarks
  * `eligibility` mirrors the qualification, except that `incomplete` reads `referral` whatever
- * the rating refused on. `success` is execution integrity: the
- * qualification succeeded, rating (when it ran) succeeded, and authority (when it
- * ran) produced no errors — a valid ineligible or referral outcome still
- * succeeds. `trace` and `errors` accumulate the qualification's, the rating's, and the
- * authority's. `faults` names the inputs a question can be asked about, and `repairs` and
- * `defaulted` gather what every door accepted and filled. A `disposition` is present only when
- * an authority ran (`options.authority`), the execution succeeded (`success`),
- * no `limit` determination applied, and status is not `unrated`.
+ * the rating refused on. The qualification and the rating are settled first, so each part's own
+ * verdict agrees with what it names. `success` is execution integrity: no part refused, contradicted
+ * itself, or failed in silence, and no input faulted — a valid ineligible or referral outcome still
+ * succeeds. `trace` accumulates the qualification's, the rating's, and the authority's, and
+ * `refusals` collects each part's. `faults` names the inputs a question can be asked about, and
+ * `repairs` and `defaulted` gather what every door accepted and filled. A `disposition` is present
+ * only when an authority ran (`options.authority`), the execution succeeded (`success`), no `limit`
+ * determination applied, and status is not `unrated`. An authority result beside a definition with
+ * no authority is `malformed`.
  *
  * @param definition - The authored program definition
  * @param qualification - The subject's qualification result
@@ -371,52 +379,452 @@ export function buildProgramResult(
 	options?: { readonly authority?: LogicalResult; readonly admission?: SubjectAdmission },
 ): ProgramResult {
 	const authority = options?.authority
-	const ratingTrace =
-		rating === undefined ? [] : rating.lines.flatMap((line) => line.worksheet.trace)
+	const qualified = settleQualification(qualification, definition.qualification)
+	const rated =
+		rating === undefined
+			? undefined
+			: settleRating(rating, selectProgramLines(definition.rating?.lines ?? [], qualified.scopes))
+	const ratingTrace = rated === undefined ? [] : rated.lines.flatMap((line) => line.worksheet.trace)
 	const authorityTrace = authority === undefined ? [] : [...authority.trace]
-	const authorityErrors = authority === undefined ? [] : [...authority.errors]
-	const trace = [...qualification.trace, ...ratingTrace, ...authorityTrace]
+	const trace = [...qualified.trace, ...ratingTrace, ...authorityTrace]
 	const faults = filterUniqueFaults(
-		[...qualification.faults, ...(rating?.faults ?? [])].filter((fault) => isInputFault(fault)),
+		[...qualified.faults, ...(rated?.faults ?? [])].filter((fault) => isInputFault(fault)),
 	)
-	const said = [...qualification.errors, ...(rating?.errors ?? []), ...authorityErrors]
-	const named = said.length === 0 ? faults.map((fault) => describeFaults([fault])) : said
-	const held =
-		qualification.success &&
-		(rating === undefined || rating.success) &&
-		(authority === undefined || isSettledResult(authority))
-	// `errors` is the verdict, so a borrowed part that failed and said nothing still has to say so,
-	// and one that says something has failed, whatever it calls success.
-	const errors = !held && named.length === 0 ? ['The program failed and said nothing'] : named
-	const success = errors.length === 0
+	const refusals = [
+		...collectQualificationRefusals(qualified),
+		...(rated === undefined ? [] : collectRatingRefusals(rated, definition.rating)),
+		...(authority === undefined
+			? []
+			: collectLogicalRefusals('authority', authority, definition.authority)),
+	]
+	const success = refusals.length === 0 && faults.length === 0
 	const limited = determinations.some((entry) => entry.effect === 'limit' && entry.state === 'met')
 	const disposition =
 		authority !== undefined && success && !limited && status !== 'unrated'
-			? eligibilityToDisposition(qualification.eligibility)
+			? eligibilityToDisposition(qualified.eligibility)
 			: undefined
 	return {
 		id: definition.id,
 		name: definition.name,
-		eligibility: status === 'incomplete' ? 'referral' : qualification.eligibility,
+		eligibility: status === 'incomplete' ? 'referral' : qualified.eligibility,
 		status,
 		...(disposition === undefined ? {} : { disposition }),
-		qualification,
-		...(rating === undefined ? {} : { rating }),
+		qualification: qualified,
+		...(rated === undefined ? {} : { rating: rated }),
 		determinations,
 		success,
 		trace,
-		errors,
+		refusals,
 		faults,
 		repairs: filterUniqueFaults([
 			...(options?.admission?.repairs ?? []),
-			...qualification.repairs,
-			...(rating?.repairs ?? []),
+			...qualified.repairs,
+			...(rated?.repairs ?? []),
 		]),
 		defaulted: filterUniqueFields([
 			...(options?.admission?.defaulted ?? []),
-			...qualification.defaulted,
-			...(rating?.defaulted ?? []),
+			...qualified.defaulted,
+			...(rated?.defaulted ?? []),
 		]),
+	}
+}
+
+/**
+ * Holds a part's verdict to what the part names, so its `success` is false exactly when its own
+ * `refusals` or `faults` holds an entry.
+ *
+ * @remarks
+ * A part answers through an interface, so its verdict is checked rather than trusted. A success
+ * beside a refusal or a fault gains a `malformed` refusal, and so does one beside each
+ * contradiction given. A failure naming nothing gains `silent`. Settling a settled part changes
+ * nothing.
+ *
+ * @param part - The part's verdict, refusals, and faults, with whatever else it holds
+ * @param contradictions - What else a success of the part contradicts
+ * @returns The part itself, or a fresh failed one with the refusals added
+ *
+ * @example
+ * ```ts
+ * import { settleVerdict } from '@orkestrel/program'
+ *
+ * settleVerdict({ success: false, refusals: [], faults: [] }).refusals // [{ cause: 'silent' }]
+ * settleVerdict({ success: true, refusals: [{ cause: 'depth' }], faults: [] }).success // false
+ * ```
+ */
+export function settleVerdict<
+	T extends Pick<QualificationResult, 'success' | 'refusals' | 'faults'>,
+>(part: T, contradictions: readonly ReasonRefusal[] = []): T {
+	const named = part.refusals.length > 0 || part.faults.length > 0
+	const malformed: readonly ReasonRefusal[] = named ? [{ cause: 'malformed' }] : []
+	const silent: readonly ReasonRefusal[] = named ? [] : [{ cause: 'silent' }]
+	const added = part.success ? [...malformed, ...contradictions] : silent
+	if (added.length === 0) return part
+	return { ...part, success: false, refusals: [...part.refusals, ...added] }
+}
+
+/**
+ * Collects what a settled part contradicts of the success of the whole that holds it.
+ *
+ * @param id - The part's id
+ * @param before - The part as it answered
+ * @param after - The part settled
+ * @returns The refusals settling added, each `path` opened by the id; one `malformed` for a part
+ * that failed on its own word; empty for a part that succeeded
+ *
+ * @example
+ * ```ts
+ * import { collectAddedRefusals, settleVerdict } from '@orkestrel/program'
+ *
+ * const part = { success: false, refusals: [], faults: [] }
+ * collectAddedRefusals('cap', part, settleVerdict(part)) // [{ cause: 'silent', path: ['cap'] }]
+ * ```
+ */
+export function collectAddedRefusals(
+	id: string,
+	before: Pick<QualificationResult, 'refusals'>,
+	after: Pick<QualificationResult, 'success' | 'refusals'>,
+): readonly ReasonRefusal[] {
+	if (after.success) return []
+	const added = after.refusals.slice(before.refusals.length)
+	return nestRefusals(added.length === 0 ? [{ cause: 'malformed' }] : added, id)
+}
+
+/**
+ * Settles a qualification, and each of its derivations, against the definition it answered.
+ *
+ * @remarks
+ * Beside what {@link settleVerdict} reads, a derivation that succeeds at a value that is not finite
+ * is `malformed`, with the value as `actual`. A success gains what each failed derivation
+ * contradicts, and is `malformed` for each finding left unread and each ruling and quantitative pass
+ * it omits, under the pass and with the `rule`. A pass after the one whose unscoped restriction is met never ran, so it
+ * omits nothing. A failure that claims `eligible` reads `referral`.
+ *
+ * @param result - The qualification result
+ * @param definition - The qualification definition it answered
+ * @returns The result itself, or a fresh settled one
+ *
+ * @example
+ * ```ts
+ * import { settleQualification } from '@orkestrel/program'
+ *
+ * settleQualification(qualifier.qualify(subject, definition), definition).success // true
+ * ```
+ */
+export function settleQualification(
+	result: QualificationResult,
+	definition: QualificationDefinition,
+): QualificationResult {
+	const derivations = result.derivations.map((derivation) =>
+		settleVerdict(
+			derivation,
+			isFiniteNumber(derivation.value) ? [] : [{ cause: 'malformed', actual: derivation.value }],
+		),
+	)
+	const changed = derivations.some((entry, index) => entry !== result.derivations[index])
+	const decided = definition.passes.findIndex((pass) =>
+		result.findings.some(
+			({ effect, pass: id, scope, state }) =>
+				id === pass.id && effect === 'restriction' && scope === undefined && state === 'met',
+		),
+	)
+	const ran = decided < 0 ? definition.passes : definition.passes.slice(0, decided + 1)
+	const omitted = ran.flatMap((pass): ReadonlyArray<Pick<ReasonRefusal, 'path' | 'rule'>> => {
+		const path = [pass.id]
+		if (pass.reasoning === 'quantitative') {
+			return derivations.some(({ id }) => id === pass.id) ? [] : [{ path }]
+		}
+		return (definition.rulings ?? [])
+			.filter(
+				(ruling) => ruling.pass === pass.id && !result.findings.some(({ id }) => id === ruling.id),
+			)
+			.map(({ rule }) => ({ path, rule }))
+	})
+	const unread = result.findings
+		.filter(({ state }) => state === 'unread')
+		.map(({ pass, rule }) => ({ path: [pass], rule }))
+	const settled = settleVerdict(changed ? { ...result, derivations } : result, [
+		...result.derivations.flatMap((before, index) =>
+			collectAddedRefusals(before.id, before, derivations[index] ?? before),
+		),
+		...[...unread, ...omitted].map((held): ReasonRefusal => ({ cause: 'malformed', ...held })),
+	])
+	if (settled.success || settled.eligibility !== 'eligible') return settled
+	return { ...settled, eligibility: 'referral' }
+}
+
+/**
+ * Settles a rating, and each of its worksheets, against the lines it was asked for.
+ *
+ * @remarks
+ * Beside what {@link settleVerdict} reads, a worksheet that succeeds at a value that is not finite
+ * is `malformed`, with the value as `actual`, and so is one for each enabled group and factor of its
+ * line it omits. A success gains what each failed line contradicts, and is `malformed` for each line
+ * it omits or was not asked for, and at a total that is not finite, with the total as `actual`. A
+ * line that failed holds no `amount`, and a rating that failed no `total`.
+ *
+ * @param result - The rating result
+ * @param lines - The lines the rater was asked to rate
+ * @returns The result itself, or a fresh settled one
+ *
+ * @example
+ * ```ts
+ * import { settleRating } from '@orkestrel/program'
+ *
+ * settleRating(rater.rate(lines, subject), lines).success // true
+ * ```
+ */
+export function settleRating(result: RatingResult, lines: readonly LineDefinition[]): RatingResult {
+	const held = result.lines.map((line) => {
+		const groups = lines.find(({ id }) => id === line.id)?.rate.groups ?? []
+		const omitted = groups
+			.filter(({ enabled }) => enabled !== false)
+			.flatMap((group): ReadonlyArray<Pick<ReasonRefusal, 'group' | 'factor'>> => {
+				const sheet = line.worksheet.groups.find(({ id }) => id === group.id)
+				if (sheet === undefined) return [{ group: group.id }]
+				return group.factors
+					.filter(
+						({ enabled, id }) =>
+							enabled !== false && !sheet.factors.some((factor) => factor.id === id),
+					)
+					.map(({ id }) => ({ group: group.id, factor: id }))
+			})
+		const { value } = line.worksheet
+		const worksheet = settleVerdict(line.worksheet, [
+			...(isFiniteNumber(value) ? [] : [{ cause: 'malformed', actual: value } as const]),
+			...omitted.map((entry): ReasonRefusal => ({ cause: 'malformed', ...entry })),
+		])
+		if (worksheet === line.worksheet && (worksheet.success || line.amount === undefined))
+			return line
+		const { amount: _amount, ...rest } = line
+		return { ...rest, worksheet }
+	})
+	const changed = held.some((line, index) => line !== result.lines[index])
+	const omitted = lines.filter((line) => !held.some(({ id }) => id === line.id))
+	const unasked = held.filter((line) => !lines.some(({ id }) => id === line.id))
+	const unbound = [result.total].filter((total) => total !== undefined && !isFiniteNumber(total))
+	const settled = settleVerdict(changed ? { ...result, lines: held } : result, [
+		...result.lines.flatMap((before, index) =>
+			collectAddedRefusals(before.id, before.worksheet, (held[index] ?? before).worksheet),
+		),
+		...[...omitted, ...unasked].map(({ id }): ReasonRefusal => ({
+			cause: 'malformed',
+			path: [id],
+		})),
+		...unbound.map((total): ReasonRefusal => ({ cause: 'malformed', actual: total })),
+	])
+	if (settled.success || settled.total === undefined) return settled
+	const { total: _total, ...rest } = settled
+	return rest
+}
+
+/**
+ * Collects why a settled qualification refused: its own refusals, and each read of the run's own
+ * projection that found nothing.
+ *
+ * @remarks
+ * A fault that names no input is `unread`, under the pass that read it where a finding's check or a
+ * derivation's fault says which.
+ *
+ * @param result - The qualification result
+ * @returns The refusals, each `path` opened by `qualification`
+ *
+ * @example
+ * ```ts
+ * import { collectQualificationRefusals } from '@orkestrel/program'
+ *
+ * collectQualificationRefusals(qualifier.qualify(subject, definition)) // [] on a success
+ * ```
+ */
+export function collectQualificationRefusals(
+	result: QualificationResult,
+): readonly ReasonRefusal[] {
+	const part: ProgramPart = 'qualification'
+	const reads = result.findings.flatMap(({ pass, rule, checks }) =>
+		checks.map((check) => ({ pass, rule, check })),
+	)
+	const projected = result.faults.filter((fault) => !isInputFault(fault))
+	return [
+		...nestRefusals(result.refusals, part),
+		...projected.map((fault) => {
+			const read = reads.find(({ check }) => matchesUnreadCheck(check, fault.path))
+			const derivation = result.derivations.find(({ faults }) =>
+				faults.some((held) => formatField(held.path) === formatField(fault.path)),
+			)
+			const pass = read?.pass ?? derivation?.id
+			return faultToRefusal(
+				fault,
+				pass === undefined ? [part] : [part, pass],
+				read === undefined ? {} : { rule: read.rule },
+				read?.check,
+			)
+		}),
+	]
+}
+
+/**
+ * Collects why a settled rating refused: its own refusals, and each read of the run's own
+ * projection that found nothing.
+ *
+ * @remarks
+ * A fault that names no input is `unread`, once for each line that read it, with its `group` and
+ * `factor` where a check or the authored line says which.
+ *
+ * @param result - The rating result
+ * @param definition - The authored rating, read to name the factor of an unread source
+ * @returns The refusals, each `path` opened by `rating`
+ *
+ * @example
+ * ```ts
+ * import { collectRatingRefusals } from '@orkestrel/program'
+ *
+ * collectRatingRefusals(rater.rate(definition, subject), definition) // [] on a success
+ * ```
+ */
+export function collectRatingRefusals(
+	result: RatingResult,
+	definition?: RatingDefinition,
+): readonly ReasonRefusal[] {
+	const part: ProgramPart = 'rating'
+	const projected = result.faults.filter((fault) => !isInputFault(fault))
+	return [
+		...nestRefusals(result.refusals, part),
+		...projected.flatMap((fault) => {
+			const name = formatField(fault.path)
+			const lines = result.lines.filter((line) =>
+				line.worksheet.faults.some((held) => formatField(held.path) === name),
+			)
+			if (lines.length === 0) return [faultToRefusal(fault, [part], {})]
+			return lines.map((line) => {
+				const read = line.worksheet.groups
+					.flatMap((group) =>
+						group.factors.flatMap((factor) =>
+							factor.checks.map((check) => ({ group: group.id, factor: factor.id, check })),
+						),
+					)
+					.find(({ check }) => matchesUnreadCheck(check, fault.path))
+				const source = definition?.lines
+					.filter(({ id }) => id === line.id)
+					.flatMap(({ rate }) => rate.groups)
+					.flatMap((group) => group.factors.map((factor) => ({ group: group.id, factor })))
+					.find(
+						({ factor }) =>
+							factor.source.origin !== 'static' && formatField(factor.source.field) === name,
+					)
+				const located = read ?? (source && { group: source.group, factor: source.factor.id })
+				return faultToRefusal(
+					fault,
+					[part, line.id],
+					located === undefined ? {} : { group: located.group, factor: located.factor },
+					read?.check,
+				)
+			})
+		}),
+	]
+}
+
+/**
+ * Collects why an authority or an aggregate's gates refused: the engine's own refusals, each read
+ * of the run's own projection that found nothing, and what its answer contradicts.
+ *
+ * @remarks
+ * The checks `collectPassRefusals` of `@orkestrel/qualifier` makes of a pass, under the part's name.
+ * Beside them, a success that is not settled, a rule that is `met` and that the definition does not
+ * hold, and a result with no definition are each `malformed`, so no limit an engine names is lost in
+ * silence. Every fault is `unread`, because what the part reads is the run's own.
+ *
+ * @param part - The part that answered
+ * @param result - The engine's logical answer
+ * @param definition - The logical definition it answered
+ * @returns The refusals, each `path` opened by the part
+ *
+ * @example
+ * ```ts
+ * import { collectLogicalRefusals } from '@orkestrel/program'
+ *
+ * collectLogicalRefusals('authority', engine.reason(outcome, authority), authority)
+ * // [{ cause: 'unread', path: ['authority'], rule: 'high', field: ['outcome', 'total'], operator: 'above' }]
+ * ```
+ */
+export function collectLogicalRefusals(
+	part: ProgramPart,
+	result: LogicalResult,
+	definition?: LogicalDefinition,
+): readonly ReasonRefusal[] {
+	const malformed: ReasonRefusal = { cause: 'malformed', path: [part] }
+	if (definition === undefined) return [...nestRefusals(result.refusals, part), malformed]
+	const own = collectPassRefusals({ ...definition, id: part }, result)
+	const reads = result.rules.flatMap((rule) =>
+		rule.checks.map((check) => ({ rule: rule.id, check })),
+	)
+	return [
+		...own,
+		...(own.length === 0 && result.success && !isSettledResult(result) ? [malformed] : []),
+		...result.rules
+			.filter((rule) => rule.state === 'met' && findRule(definition, rule.id) === undefined)
+			.map((rule): ReasonRefusal => ({ ...malformed, rule: rule.id })),
+		...result.faults.map((fault) => {
+			const read = reads.find(({ check }) => matchesUnreadCheck(check, fault.path))
+			return faultToRefusal(
+				fault,
+				[part],
+				read === undefined ? {} : { rule: read.rule },
+				read?.check,
+			)
+		}),
+	]
+}
+
+/**
+ * Determines whether a check left a field unread.
+ *
+ * @param check - The check result
+ * @param field - The field
+ * @returns True if the check reads the field and is `unread`; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { createCheck } from '@orkestrel/reason'
+ * import { matchesUnreadCheck } from '@orkestrel/program'
+ *
+ * const check = createCheck(['aggregate', 'count'], 'above', 0)
+ * matchesUnreadCheck({ check, state: 'unread', actual: undefined }, ['aggregate', 'count']) // true
+ * ```
+ */
+export function matchesUnreadCheck(check: CheckResult, field: FieldPath): boolean {
+	return check.state === 'unread' && formatField(check.check.field) === formatField(field)
+}
+
+/**
+ * Projects a fault on the run's own projection to the `unread` refusal that names it.
+ *
+ * @param fault - The fault
+ * @param path - The enclosing parts, outermost first
+ * @param located - The rule, or the group and factor, that read the field
+ * @param check - The check that read the field, when one did
+ * @returns A fresh refusal, with the check's operator and what it read
+ *
+ * @example
+ * ```ts
+ * import { faultToRefusal } from '@orkestrel/program'
+ *
+ * const fault = { reason: 'missing', path: ['aggregate', 'count'], expected: 'number' } as const
+ * faultToRefusal(fault, ['qualification', 'gates'], { rule: 'big' })
+ * // { cause: 'unread', path: ['qualification', 'gates'], rule: 'big', field: ['aggregate', 'count'] }
+ * ```
+ */
+export function faultToRefusal(
+	fault: AuditFault,
+	path: readonly string[],
+	located: Pick<ReasonRefusal, 'rule' | 'group' | 'factor'>,
+	check?: CheckResult,
+): ReasonRefusal {
+	return {
+		cause: 'unread',
+		path,
+		...located,
+		field: fault.path,
+		...(check === undefined ? {} : { operator: check.check.operator }),
+		...(check?.actual === undefined ? {} : { actual: check.actual }),
 	}
 }
 
@@ -424,8 +832,8 @@ export function buildProgramResult(
  * Determines whether a fault names an input a question can be asked about.
  *
  * @remarks
- * A read of the `aggregate` projection is the program's own, so no one can answer it. It stays an
- * error.
+ * A read of the `aggregate` projection is the program's own, so no one can answer it. It is an
+ * `unread` refusal in place of a fault.
  *
  * @param fault - The fault
  * @returns True if the fault names an input
@@ -517,7 +925,7 @@ export function buildRefusedQualification(
 		derivations: [],
 		success: false,
 		trace: [],
-		errors: admission.errors,
+		refusals: admission.refusals,
 		faults: admission.faults,
 		repairs: [],
 		defaulted: [],
@@ -719,8 +1127,9 @@ export function scanProgramShape(definition: ProgramDefinition): ShapeScan {
  * Projects a result to the JSON its contract reads.
  *
  * @remarks
- * A rating holds `NaN` by design and a premise holds whatever a subject held, so a result crosses a
- * boundary as this projection: non-finite as `null`, `undefined` omitted.
+ * A rating holds `NaN` by design, and a check's, a slot's, and a refusal's `actual` holds whatever
+ * the run read, so a result crosses a boundary as this projection: non-finite as `null`, `undefined`
+ * omitted, each `actual` on its own budget.
  *
  * @param result - The program result
  * @returns Its JSON projection, which `programResultContract` admits
@@ -738,17 +1147,42 @@ export function projectProgramResult(result: ProgramResult): JSONValue | undefin
 			...result,
 			qualification: projectQualificationResult(result.qualification),
 			...(result.rating === undefined ? {} : { rating: projectRatingResult(result.rating) }),
-			determinations: result.determinations.map((entry) => ({
-				...entry,
-				premises: entry.premises.map((premise) => ({
-					...premise,
-					...(premise.actual === undefined ? {} : { actual: projectValue(premise.actual) }),
-				})),
-			})),
+			determinations: result.determinations.map((entry) => projectDetermination(entry)),
+			refusals: result.refusals.map((refusal) => projectRefusal(refusal)),
 		},
 		new Set(),
 		{ left: Number.POSITIVE_INFINITY },
 	)
+}
+
+/**
+ * Projects a determination's slots and checks to JSON, each on its own budget.
+ *
+ * @param determination - The determination
+ * @returns The determination, each `actual` JSON or `undefined`
+ *
+ * @example
+ * ```ts
+ * import { projectDetermination } from '@orkestrel/program'
+ *
+ * projectDetermination({
+ *   id: 'audit',
+ *   effect: 'notice',
+ *   state: 'met',
+ *   message: [{ field: ['amount'], actual: Number.NaN }],
+ *   checks: [],
+ * }).message // [{ field: ['amount'], actual: null }]
+ * ```
+ */
+export function projectDetermination(determination: Determination): Determination {
+	const { message, checks } = determination
+	return {
+		...determination,
+		...(message === undefined
+			? {}
+			: { message: message.map((part) => (isString(part) ? part : projectMessageSlot(part))) }),
+		checks: checks.map((check) => projectCheck(check)),
+	}
 }
 
 /**
@@ -766,7 +1200,12 @@ export function projectProgramResult(result: ProgramResult): JSONValue | undefin
  */
 export function projectAggregateResult(result: AggregateResult): JSONValue | undefined {
 	return projectValue(
-		{ ...result, subjects: result.subjects.map((entry) => projectProgramResult(entry)) },
+		{
+			...result,
+			subjects: result.subjects.map((entry) => projectProgramResult(entry)),
+			determinations: result.determinations.map((entry) => projectDetermination(entry)),
+			refusals: result.refusals.map((refusal) => projectRefusal(refusal)),
+		},
 		new Set(),
 		{ left: Number.POSITIVE_INFINITY },
 	)
@@ -897,6 +1336,51 @@ export function assertProgramDefinition(definition: ProgramDefinition): void {
 }
 
 /**
+ * Collects what a borrowed part's validation says, each text under the part's name.
+ *
+ * @remarks
+ * The answer is read once into lists this package owns. An answer that is no validation result, or
+ * that is not valid and names no error, is an error itself.
+ *
+ * @param part - The part the validated definition belongs to
+ * @param name - What gave the answer
+ * @param answer - The answer
+ * @returns Fresh errors and warnings
+ *
+ * @example
+ * ```ts
+ * import { collectValidation } from '@orkestrel/program'
+ *
+ * collectValidation('authority', 'Reason engine', { valid: false, errors: ['No rules'], warnings: [] })
+ * // { errors: ['authority: No rules'], warnings: [] }
+ * ```
+ */
+export function collectValidation(
+	part: ProgramPart,
+	name: string,
+	answer: unknown,
+): Pick<ReasonValidationResult, 'errors' | 'warnings'> {
+	const owned = attempt(() => {
+		if (!isObject(answer)) return undefined
+		const errors: unknown = Reflect.get(answer, 'errors')
+		const warnings: unknown = Reflect.get(answer, 'warnings')
+		return {
+			valid: Reflect.get(answer, 'valid'),
+			errors: isArray<unknown>(errors) ? [...errors] : errors,
+			warnings: isArray<unknown>(warnings) ? [...warnings] : warnings,
+		}
+	})
+	const read: unknown = owned.success ? owned.value : undefined
+	if (!isReasonValidationResult(read) || (!read.valid && read.errors.length === 0)) {
+		return { errors: [`${part}: ${name} returned invalid validation result`], warnings: [] }
+	}
+	return {
+		errors: read.errors.map((error) => `${part}: ${error}`),
+		warnings: read.warnings.map((warning) => `${part}: ${warning}`),
+	}
+}
+
+/**
  * Validates a program definition's shape, references, and nested definitions.
  *
  * @remarks
@@ -943,13 +1427,13 @@ export function validateProgramDefinition(
 		errors.push('An authority cannot decide: the qualification has no passes')
 	}
 
-	const qualification = qualifier.validate(definition.qualification)
-	if (isReasonValidationResult(qualification)) {
-		errors.push(...qualification.errors.map((error) => `qualification: ${error}`))
-		warnings.push(...qualification.warnings.map((warning) => `qualification: ${warning}`))
-	} else {
-		errors.push('qualification: Qualifier returned invalid validation result')
-	}
+	const qualification = collectValidation(
+		'qualification',
+		'Qualifier',
+		qualifier.validate(definition.qualification),
+	)
+	errors.push(...qualification.errors)
+	warnings.push(...qualification.warnings)
 
 	const lines = new Set((definition.rating?.lines ?? []).map((line) => line.id))
 	if (definition.rating !== undefined && lines.size !== definition.rating.lines.length) {
@@ -998,13 +1482,9 @@ export function validateProgramDefinition(
 				),
 			),
 		)
-		const validation = engine.validate(authority)
-		if (isReasonValidationResult(validation)) {
-			errors.push(...validation.errors.map((error) => `authority: ${error}`))
-			warnings.push(...validation.warnings.map((warning) => `authority: ${warning}`))
-		} else {
-			errors.push('authority: Reason engine returned invalid validation result')
-		}
+		const validation = collectValidation('authority', 'Reason engine', engine.validate(authority))
+		errors.push(...validation.errors)
+		warnings.push(...validation.warnings)
 	}
 
 	const aggregate = definition.aggregate
@@ -1020,13 +1500,13 @@ export function validateProgramDefinition(
 			errors.push('Aggregate partition field must be non-empty')
 		}
 		if (aggregate.gates !== undefined) {
-			const validation = engine.validate(aggregate.gates)
-			if (isReasonValidationResult(validation)) {
-				errors.push(...validation.errors.map((error) => `aggregate: ${error}`))
-				warnings.push(...validation.warnings.map((warning) => `aggregate: ${warning}`))
-			} else {
-				errors.push('aggregate: Reason engine returned invalid validation result')
-			}
+			const validation = collectValidation(
+				'aggregate',
+				'Reason engine',
+				engine.validate(aggregate.gates),
+			)
+			errors.push(...validation.errors)
+			warnings.push(...validation.warnings)
 			if (aggregate.fields.length === 0) {
 				warnings.push('Aggregate gates are defined without aggregate fields')
 			}
@@ -1331,12 +1811,13 @@ export function tallySubject(
  * parts.
  *
  * @remarks
- * `count` is the subject count, `trace` / `errors` accumulate every subject's
+ * `count` is the subject count, `trace` / `refusals` accumulate every subject's
  * plus the batch aggregate-gate evaluation's (`options.gates`), and `success`
- * requires every subject execution to succeed and the gate evaluation to have
- * produced no errors. A fired aggregate gate contributes a `limit`
- * determination, never a technical failure (a non-logical gate result is a
- * caller-facing `MISMATCH` thrown by `Program` before this assembles).
+ * requires no refusal and no fault. A subject that failed and named neither is
+ * `silent` under `aggregate`. A gate result beside a definition with no gates is
+ * `malformed`. A fired aggregate gate contributes a `limit` determination, never a
+ * technical failure (a non-logical gate result is a caller-facing `MISMATCH` thrown
+ * by `Program` before this assembles).
  *
  * @param definition - The authored program definition
  * @param subjects - The per-subject program results, in input order
@@ -1365,11 +1846,20 @@ export function buildAggregateResult(
 ): AggregateResult {
 	const gates = options?.gates
 	const gateTrace = gates === undefined ? [] : [...gates.trace]
-	const said = [...subjects.flatMap((entry) => entry.errors), ...(gates?.errors ?? [])]
-	const held =
-		subjects.every((entry) => entry.success) && (gates === undefined || isSettledResult(gates))
-	// As for one subject, `errors` is the verdict, and a part that failed silently still says so.
-	const errors = !held && said.length === 0 ? ['The batch failed and said nothing'] : said
+	const part: ProgramPart = 'aggregate'
+	const silent: readonly ReasonRefusal[] = subjects.some(
+		(entry) => !entry.success && entry.refusals.length === 0 && entry.faults.length === 0,
+	)
+		? [{ cause: 'silent', path: [part] }]
+		: []
+	const refusals = [
+		...subjects.flatMap((entry) => entry.refusals),
+		...(gates === undefined
+			? []
+			: collectLogicalRefusals(part, gates, definition.aggregate?.gates)),
+		...silent,
+	]
+	const faults = filterUniqueFaults(subjects.flatMap((entry) => entry.faults))
 	return {
 		id: definition.id,
 		name: definition.name,
@@ -1379,10 +1869,10 @@ export function buildAggregateResult(
 		tallies,
 		count: subjects.length,
 		sums,
-		success: errors.length === 0,
+		success: refusals.length === 0 && faults.length === 0,
 		trace: [...subjects.flatMap((entry) => entry.trace), ...gateTrace],
-		errors,
-		faults: filterUniqueFaults(subjects.flatMap((entry) => entry.faults)),
+		refusals,
+		faults,
 		repairs: filterUniqueFaults(subjects.flatMap((entry) => entry.repairs)),
 		defaulted: filterUniqueFields(subjects.flatMap((entry) => entry.defaulted)),
 	}

@@ -23,15 +23,15 @@ import type {
 } from '../types.js'
 import { Emitter } from '@orkestrel/emitter'
 import { attempt, errorToMessage, isArray, isObject } from '@orkestrel/contract'
-import { createQualifier, isQualificationResult } from '@orkestrel/qualifier'
-import { createRater, isRatingResult } from '@orkestrel/rater'
+import { createQualifier } from '@orkestrel/qualifier'
+import { createRater } from '@orkestrel/rater'
 import {
 	createLogicalReasoner,
 	createQuantitativeReasoner,
 	createReason,
 	createSubjectDoor,
-	isLogicalResult,
 } from '@orkestrel/reason'
+import { cloneLogicalResult, cloneQualificationResult, cloneRatingResult } from '../cloners.js'
 import { DEFAULT_PROGRAM_VALIDATE, OUTCOME_KEY } from '../constants.js'
 import { ProgramError } from '../errors.js'
 import {
@@ -52,6 +52,8 @@ import {
 	deriveStatus,
 	isDefinitionRefusal,
 	selectProgramLines,
+	settleQualification,
+	settleRating,
 	tallySubject,
 	validateProgramDefinition,
 } from '../helpers.js'
@@ -91,7 +93,6 @@ export class Program implements ProgramInterface {
 	readonly #raterOwned: boolean
 	readonly #engineOwned: boolean
 	readonly #validate: boolean
-	readonly #labels: Readonly<Record<string, string>> | undefined
 	#destroyed = false
 
 	/** Holds the authored id of the definition this program compiled. */
@@ -105,7 +106,7 @@ export class Program implements ProgramInterface {
 	 * Compiles one program from an authored definition.
 	 *
 	 * @param definition - The authored program definition
-	 * @param options - Optional injected qualifier, rater, engine, validation, labels, and emitter hooks
+	 * @param options - Optional injected qualifier, rater, engine, validation, and emitter hooks
 	 * @throws {@link ProgramError} Thrown when the definition cannot be cloned or
 	 * sealed, or when validation is enabled and the definition fails
 	 * (`'DEFINITION'`).
@@ -157,7 +158,6 @@ export class Program implements ProgramInterface {
 		this.#qualifier =
 			options?.qualifier ?? createQualifier({ engine: this.#engine, validate: this.#validate })
 		this.#rater = options?.rater ?? createRater({ engine: this.#engine })
-		this.#labels = options?.labels
 
 		if (this.#validate) {
 			const validation = this.validate()
@@ -328,16 +328,20 @@ export class Program implements ProgramInterface {
 			return result
 		}
 		const qualified = buildQualificationSubject(admitted, aggregate)
-		const qualification = this.#read(this.definition.qualification.id, () =>
-			this.#qualifier.qualify(qualified, this.definition.qualification),
+		// A borrowed part can answer differently on a second read, so each answer is read once here.
+		const answered = cloneQualificationResult(
+			this.#read(this.definition.qualification.id, () =>
+				this.#qualifier.qualify(qualified, this.definition.qualification),
+			),
 		)
-		if (!isQualificationResult(qualification)) {
+		if (answered === undefined) {
 			throw new ProgramError(
 				'MISMATCH',
 				'Qualifier returned invalid qualification result',
 				this.definition.qualification.id,
 			)
 		}
+		const qualification = settleQualification(answered, this.definition.qualification)
 		this.#emitter.emit('qualify', qualification)
 
 		if (!qualification.success || qualification.eligibility !== 'eligible') {
@@ -345,21 +349,19 @@ export class Program implements ProgramInterface {
 		}
 
 		const lines = selectProgramLines(this.definition.rating?.lines ?? [], qualification.scopes)
-		const rating =
-			lines.length === 0
-				? undefined
-				: this.#read(this.definition.rating?.id, () => this.#rater.rate(lines, admitted))
-		if (rating !== undefined) {
-			if (!isRatingResult(rating)) {
-				throw new ProgramError(
-					'MISMATCH',
-					'Rater returned invalid rating result',
-					this.definition.rating?.id,
-				)
-			}
-			this.#emitter.emit('rate', rating)
+		if (lines.length === 0) return this.#finish(admitted, qualification, undefined, admission)
+		const rated = cloneRatingResult(
+			this.#read(this.definition.rating?.id, () => this.#rater.rate(lines, admitted)),
+		)
+		if (rated === undefined) {
+			throw new ProgramError(
+				'MISMATCH',
+				'Rater returned invalid rating result',
+				this.definition.rating?.id,
+			)
 		}
-
+		const rating = settleRating(rated, lines)
+		this.#emitter.emit('rate', rating)
 		return this.#finish(admitted, qualification, rating, admission)
 	}
 
@@ -385,12 +387,14 @@ export class Program implements ProgramInterface {
 		}
 
 		const outcome = { [OUTCOME_KEY]: buildOutcomeProjection(initial) }
-		const resolved = this.#read(authority.id, () => this.#engine.reason(outcome, authority))
-		if (!isLogicalResult(resolved)) {
+		const resolved = cloneLogicalResult(
+			this.#read(authority.id, () => this.#engine.reason(outcome, authority)),
+		)
+		if (resolved === undefined) {
 			throw new ProgramError('MISMATCH', 'Authority returned invalid logical result', authority.id)
 		}
 
-		const limits = buildLimitDeterminations(authority, resolved, outcome, this.#labels)
+		const limits = buildLimitDeterminations(authority, resolved, outcome)
 		for (const limit of limits) this.#emitter.emit('determine', limit)
 
 		const result = buildProgramResult(
@@ -464,8 +468,10 @@ export class Program implements ProgramInterface {
 		if (gates === undefined) return { determinations: [] }
 
 		const record = buildAggregateRecord(count, sums, groups)
-		const resolved = this.#read(gates.id, () => this.#engine.reason(record, gates))
-		if (!isLogicalResult(resolved)) {
+		const resolved = cloneLogicalResult(
+			this.#read(gates.id, () => this.#engine.reason(record, gates)),
+		)
+		if (resolved === undefined) {
 			throw new ProgramError(
 				'MISMATCH',
 				'Aggregate gates returned invalid logical result',
@@ -473,7 +479,7 @@ export class Program implements ProgramInterface {
 			)
 		}
 
-		const determinations = buildLimitDeterminations(gates, resolved, record, this.#labels)
+		const determinations = buildLimitDeterminations(gates, resolved, record)
 		for (const determination of determinations) this.#emitter.emit('determine', determination)
 		return { determinations, resolved }
 	}

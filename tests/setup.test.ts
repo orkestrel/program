@@ -16,13 +16,42 @@
 // program outcome.
 
 import type { Subject } from '@orkestrel/reason'
-import { createQualificationDefinition, createQualifier, createRuling } from '@orkestrel/qualifier'
-import { createLogicalDefinition, createLogicalReasoner } from '@orkestrel/reason'
-import { captureError } from '@orkestrel/test'
-import { createProgram } from '@src/core'
+import {
+	createQualificationDefinition,
+	createQualifier,
+	createRuling,
+	isQualificationResult,
+} from '@orkestrel/qualifier'
+import { isRatingResult } from '@orkestrel/rater'
+import { createLogicalDefinition, createLogicalReasoner, isLogicalResult } from '@orkestrel/reason'
+import { captureError, createRecorder } from '@orkestrel/test'
+import { createProgram, isProgramDefinition } from '@src/core'
 import { describe, expect, it } from 'vitest'
 import {
 	CORPUS_STATUSES,
+	DETERMINATION,
+	REFUSED_PROGRAMS,
+	buildAdultRules,
+	buildCountProgram,
+	buildFactorProgram,
+	buildGateProgram,
+	buildLineAnswer,
+	buildLogicalAnswer,
+	buildQualificationAnswer,
+	createCountedAnswer,
+	createShiftingAnswer,
+	buildRatedLine,
+	buildRatingResult,
+	buildRuledProgram,
+	buildTotalProgram,
+	collectResultRefusals,
+	collectTemplates,
+	collectTexts,
+	requireVerdict,
+	runAuthorityAnswer,
+	runForeignRefusal,
+	runProgram,
+	scanOwnedTexts,
 	qualifyCase,
 	rateCase,
 	concludeCase,
@@ -305,7 +334,7 @@ describe('recordEvents', () => {
 			id: 'audit',
 			effect: 'notice',
 			state: 'met',
-			premises: [],
+			checks: [],
 		})
 		program.emitter.emit('rate', rating)
 		program.emitter.emit('decide', 'approved', outcome)
@@ -437,7 +466,7 @@ describe('createQualificationResultClass', () => {
 
 		expect(wrapped.eligibility).toBe(source.eligibility)
 		expect(wrapped.findings).toBe(source.findings)
-		expect(wrapped.errors).toBe(source.errors)
+		expect(wrapped.refusals).toBe(source.refusals)
 		expect(Reflect.get(wrapped, 'extension')).toBe(true)
 		expect(Reflect.get(source, 'extension')).toBeUndefined()
 	})
@@ -543,7 +572,7 @@ describe('buildQualificationResult', () => {
 			derivations: [],
 			success: true,
 			trace: [],
-			errors: [],
+			refusals: [],
 			faults: [],
 			repairs: [],
 			defaulted: [],
@@ -555,13 +584,173 @@ describe('buildQualificationResult', () => {
 			eligibility: 'referral',
 			scopes: { wind: 'referral' },
 			success: false,
-			errors: ['pass failed'],
+			refusals: [{ cause: 'depth', path: ['gates'] }],
 		})
 
 		expect([result.eligibility, result.success]).toEqual(['referral', false])
 		expect(result.scopes).toEqual({ wind: 'referral' })
-		expect(result.errors).toEqual(['pass failed'])
+		expect(result.refusals).toEqual([{ cause: 'depth', path: ['gates'] }])
 		expect(result.id).toBe('qualification')
+	})
+})
+
+describe('the borrowed answers', () => {
+	it('pass the guards of the packages they stand in for, and take an override', () => {
+		const line = buildRatedLine('base', { success: false })
+		const rating = buildRatingResult({ lines: [line], total: 5 })
+		expect(isRatingResult(rating)).toBe(true)
+		expect([rating.total, rating.lines[0]?.worksheet.success]).toEqual([5, false])
+		const answer = buildLogicalAnswer(cleanAuthority, { conclusion: 'met' })
+		expect(isLogicalResult(answer)).toBe(true)
+		expect(answer.conclusion).toBe('met')
+		expect(answer.rules.map((rule) => [rule.id, rule.state])).toEqual([['never', 'unmet']])
+		const qualified = buildQualificationAnswer(standardQualification, { trace: ['a'] })
+		expect(isQualificationResult(qualified)).toBe(true)
+		expect(qualified.id).toBe(standardQualification.id)
+		expect(qualified.trace).toEqual(['a'])
+		expect(qualified.findings.map(({ rule, state }) => [rule, state])).toEqual([
+			['licensed', 'unmet'],
+		])
+		expect(
+			buildQualificationAnswer(failedQualificationProgramDefinition.qualification).derivations.map(
+				({ id }) => id,
+			),
+		).toEqual(['failing-pass'])
+		const rated = buildLineAnswer(baseLine)
+		expect(isRatingResult(buildRatingResult({ lines: [rated] }))).toBe(true)
+		expect(rated.amount).toBe(1)
+		expect(
+			rated.worksheet.groups.map(({ id, factors }) => [id, factors.map((factor) => factor.id)]),
+		).toEqual([['amount', ['minimum']]])
+	})
+
+	it('shift one member after its first read, and no other', () => {
+		const shifting = createShiftingAnswer({ success: true, name: 'a' }, 'success', false)
+		expect([shifting.name, shifting.success, shifting.success, shifting.name]).toEqual([
+			'a',
+			true,
+			false,
+			'a',
+		])
+	})
+
+	it('record the path of each read at every depth', () => {
+		const reads = createRecorder<readonly [path: string]>()
+		const counted = createCountedAnswer({ a: { b: [1] } }, reads, 'x')
+		expect(counted.a.b[0]).toBe(1)
+		expect(reads.calls).toEqual([['x.a'], ['x.a.b'], ['x.a.b.0']])
+	})
+})
+
+describe('the owned runs', () => {
+	it('require a verdict that agrees with what the result names', () => {
+		const { result } = runProgram(eligibleSubject, standardProgramDefinition)
+		expect(requireVerdict(result)).toBe(result)
+		const refusals = [{ cause: 'depth', depth: 1 }] as const
+		expect(() => requireVerdict({ ...result, success: true, refusals })).toThrow(
+			'success is true beside 1 refusals and 0 faults',
+		)
+		expect(() => requireVerdict({ ...result, success: false, refusals: [], faults: [] })).toThrow(
+			'success is false beside 0 refusals and 0 faults',
+		)
+		if ('subjects' in result) throw new Error('Expected a single result')
+		const qualification = { ...result.qualification, refusals }
+		expect(() => requireVerdict({ ...result, qualification })).toThrow(
+			'success is true beside 1 refusals and 0 faults',
+		)
+		const { rating } = result
+		if (rating === undefined) throw new Error('Expected a rating')
+		const lines = [buildRatedLine('base', { success: false })]
+		expect(() => requireVerdict({ ...result, rating: { ...rating, lines } })).toThrow(
+			'success is false beside 0 refusals and 0 faults',
+		)
+	})
+
+	it('keep what the run read, single and batch', () => {
+		const single = runProgram(eligibleSubject, standardProgramDefinition, {}, 'why')
+		expect(single.subject).toBe(eligibleSubject)
+		expect(single.definition).toBe(standardProgramDefinition)
+		expect(single.thrown).toBe('why')
+		expect('subjects' in single.result).toBe(false)
+		const batch = runProgram(batchSubjects, batchAggregateProgramDefinition)
+		expect('subjects' in batch.result).toBe(true)
+		expect(Object.hasOwn(batch, 'thrown')).toBe(false)
+	})
+
+	it('author definitions the package guards, and name what each reads', () => {
+		for (const definition of [
+			buildRuledProgram(buildAdultRules('equals', true)),
+			buildFactorProgram([]),
+			buildTotalProgram(),
+			buildCountProgram(true),
+			buildCountProgram(false),
+			buildGateProgram(['aggregate', 'sums', 'amount']),
+		]) {
+			expect(isProgramDefinition(definition)).toBe(true)
+		}
+		expect(buildCountProgram(true).qualification.rulings).toHaveLength(1)
+		expect(buildCountProgram(false).qualification.rulings).toBeUndefined()
+		expect(buildRuledProgram([], 3).authority?.depth).toBe(3)
+	})
+
+	it('answer an authority with the members given, and refuse a program with none', () => {
+		const { result } = runAuthorityAnswer({ success: false, refusals: [{ cause: 'depth' }] })
+		expect(result.refusals).toEqual([{ cause: 'depth', path: ['authority'] }])
+		expect(() => runAuthorityAnswer({}, standardProgramDefinition)).toThrow(
+			'The program must declare an authority',
+		)
+		expect(runForeignRefusal('unsolved').result.refusals.map(({ cause }) => cause)).toEqual([
+			'unsolved',
+		])
+	})
+
+	it('collect texts at every depth, their keys when asked, and none under an omitted key', () => {
+		const value = { a: 'x', b: [{ c: 'y' }, 1, null], trace: ['z'] }
+		expect(collectTexts(value, false)).toEqual(['x', 'y', 'z'])
+		expect(collectTexts(value, true, ['trace'])).toEqual(['a', 'x', 'b', 'c', 'y'])
+	})
+
+	it('collect every authored message, its tokens trimmed', () => {
+		expect(collectTemplates(buildGateProgram(['aggregate', 'count']))).toEqual([
+			'Sum {{aggregate.sums.amount}} over',
+		])
+		expect(collectTemplates(buildCarrierProgram())).toEqual([
+			'License required',
+			'Carrier audit for {{id}}',
+		])
+	})
+
+	it("collect every refusal a result holds, its parts' own included", () => {
+		const { result } = REFUSED_PROGRAMS.source()
+		expect(collectResultRefusals(result).map(({ path }) => path)).toEqual([
+			['rating', 'line'],
+			['line'],
+			undefined,
+		])
+		const batch = runProgram([{ id: 'a' }], buildTotalProgram()).result
+		expect(collectResultRefusals(batch).map(({ cause }) => cause)).toEqual(['unread', 'unread'])
+	})
+
+	it('find a text the run never read, wherever the result holds it', () => {
+		const run = runProgram({ id: 'risk', state: 'NY' }, standardProgramDefinition)
+		expect(scanOwnedTexts(run)).toEqual([])
+		const { result } = run
+		if ('subjects' in result) throw new Error('Expected a single result')
+		const sentence = 'The program failed and said nothing'
+		const silent = { cause: 'silent', path: ['authority'] } as const
+		const spoiled = [
+			{ ...result, refusals: [{ ...silent, message: sentence }] },
+			{ ...result, refusals: [{ ...silent, path: [sentence] }] },
+			{ ...result, name: sentence },
+			{
+				...result,
+				determinations: [{ ...DETERMINATION, message: [sentence], checks: [] }],
+			},
+			{ ...result, qualification: { ...result.qualification, scopes: { [sentence]: 'eligible' } } },
+		] as const
+		for (const entry of spoiled) {
+			expect(scanOwnedTexts({ ...run, result: entry })).toContain(sentence)
+		}
 	})
 })
 
@@ -640,7 +829,8 @@ describe('the qualification fixtures', () => {
 
 		expect(result.success).toBe(false)
 		expect(result.eligibility).toBe('referral')
-		expect(result.errors).toEqual(['missing: missing; expected number'])
+		expect(result.refusals).toEqual([])
+		expect(result.faults).toEqual([{ reason: 'missing', path: ['missing'], expected: 'number' }])
 	})
 })
 
@@ -705,7 +895,7 @@ describe('buildBrokenLogicalDefinition', () => {
 
 		expect(result.success).toBe(false)
 		expect(result.conclusion).toBe('unread')
-		expect(result.errors).toEqual(['Rule "gates-rule" has no premises'])
+		expect(result.refusals).toEqual([{ cause: 'definition', rule: 'gates-rule' }])
 	})
 
 	it('names its rule after the given id, so two broken fixtures never collide', () => {
@@ -715,11 +905,11 @@ describe('buildBrokenLogicalDefinition', () => {
 			throw new Error('The broken programs declare an authority and aggregate gates')
 		}
 
-		expect(concludeCase(eligibleSubject, authority).errors).toEqual([
-			'Rule "broken-authority-gates-rule" has no premises',
+		expect(concludeCase(eligibleSubject, authority).refusals).toEqual([
+			{ cause: 'definition', rule: 'broken-authority-gates-rule' },
 		])
-		expect(concludeCase(eligibleSubject, gates).errors).toEqual([
-			'Rule "broken-aggregate-gates-rule" has no premises',
+		expect(concludeCase(eligibleSubject, gates).refusals).toEqual([
+			{ cause: 'definition', rule: 'broken-aggregate-gates-rule' },
 		])
 	})
 
@@ -829,7 +1019,7 @@ describe('the eligibility-only fixtures', () => {
 })
 
 describe('the notice fixtures', () => {
-	it('interpolate only field names the eligible subject carries', () => {
+	it('read only field names the eligible subject carries', () => {
 		const messages = (noticeProgramDefinition.notices ?? []).map((notice) => notice.message)
 		const placeholders = messages.flatMap((message) => collectTokens(message))
 
@@ -869,7 +1059,7 @@ describe('buildCarrierProgram', () => {
 		expect(rateCase(rating, eligibleSubject).total).toBe(10)
 	})
 
-	it('interpolates only field names the eligible subject carries', () => {
+	it('reads only field names the eligible subject carries', () => {
 		const placeholders = (buildCarrierProgram().notices ?? []).flatMap((notice) =>
 			collectTokens(notice.message),
 		)

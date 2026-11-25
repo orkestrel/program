@@ -36,9 +36,15 @@ import {
 	buildProgramResult,
 	buildQualificationSubject,
 	buildRefusedQualification,
+	collectAddedRefusals,
+	collectLogicalRefusals,
+	collectQualificationRefusals,
+	collectRatingRefusals,
+	collectValidation,
 	completeTallies,
 	deriveStatus,
 	eligibilityToDisposition,
+	faultToRefusal,
 	findAggregateGap,
 	findMissingScopes,
 	formatGroupKey,
@@ -47,8 +53,13 @@ import {
 	isInputFault,
 	isSettledResult,
 	matchesNumberField,
+	matchesUnreadCheck,
+	projectDetermination,
 	scanProgramShape,
 	selectProgramLines,
+	settleQualification,
+	settleRating,
+	settleVerdict,
 	sumFields,
 	tallySubject,
 	validateProgramDefinition,
@@ -58,22 +69,37 @@ import { createRater } from '@orkestrel/rater'
 import { buildLineDefinition, buildRatingDefinition, RaterError } from '@orkestrel/rater'
 import {
 	createAtom,
+	createCheck,
+	createFactorGroup,
+	createFieldFactor,
 	createLogicalDefinition,
 	createLogicalReasoner,
+	createQuantitativeDefinition,
 	createQuantitativeReasoner,
 	createReason,
 	createRule,
+	createStaticFactor,
 	ReasonError,
 } from '@orkestrel/reason'
 import {
+	DETERMINATION,
 	baseLine,
+	buildAggregateGateProgram,
+	buildAuthorityProgram,
+	buildFactorProgram,
+	buildLineAnswer,
+	buildLogicalAnswer,
+	buildQualificationAnswer,
 	buildQualificationResult,
+	buildRatedLine,
+	buildRatingResult,
 	cleanAuthority,
 	conditionalProgramDefinition,
 	conditionalSubject,
 	createOffContractQualifier,
 	createOffContractReason,
 	createQuantOnlyEngine,
+	createShiftingAnswer,
 	eligibilityOnlyConditionalProgramDefinition,
 	eligibilityOnlyProgramDefinition,
 	eligibleSubject,
@@ -176,14 +202,7 @@ describe('helpers', () => {
 				deriveStatus(
 					standardProgramDefinition,
 					buildQualificationResult({ eligibility: 'eligible' }),
-					{
-						lines: [],
-						success: true,
-						errors: [],
-						faults: [],
-						repairs: [],
-						defaulted: [],
-					},
+					buildRatingResult(),
 				),
 			).toBe('unrated')
 		})
@@ -193,33 +212,11 @@ describe('helpers', () => {
 				deriveStatus(
 					standardProgramDefinition,
 					buildQualificationResult({ eligibility: 'eligible' }),
-					{
-						lines: [
-							{
-								id: 'base',
-								name: 'Base',
-								worksheet: {
-									id: 'base-rate',
-									name: 'Base rate',
-									aggregation: 'sum',
-									value: 0,
-									groups: [],
-									steps: [],
-									trace: [],
-									errors: ['failed'],
-									success: false,
-									faults: [],
-									repairs: [],
-									defaulted: [],
-								},
-							},
-						],
+					buildRatingResult({
+						lines: [buildRatedLine('base', { success: false, refusals: [{ cause: 'value' }] })],
 						success: false,
-						errors: ['base: failed'],
-						faults: [],
-						repairs: [],
-						defaulted: [],
-					},
+						refusals: [{ cause: 'value', path: ['base'] }],
+					}),
 				),
 			).toBe('unrated')
 		})
@@ -277,13 +274,18 @@ describe('helpers', () => {
 	})
 
 	describe('buildNoticeDeterminations', () => {
-		it('interpolates messages against the original subject', () => {
+		it('splits messages at their tokens, against the original subject', () => {
 			const notices = buildNoticeDeterminations([buildNotice('rated', 'Program {{id}} executed')], {
 				id: 'risk-1',
 				licensed: true,
 			})
 			expect(notices[0]?.effect).toBe('notice')
-			expect(notices[0]?.message).toBe('Program risk-1 executed')
+			expect(notices[0]?.message).toEqual([
+				'Program ',
+				{ field: ['id'], actual: 'risk-1' },
+				' executed',
+			])
+			expect(notices[0]?.checks).toEqual([])
 		})
 	})
 
@@ -340,7 +342,7 @@ describe('helpers', () => {
 		})
 
 		it('includes disposition only when authority is clean and status is not unrated', () => {
-			const qualification = buildQualificationResult({ eligibility: 'eligible' })
+			const qualification = buildQualificationAnswer(standardQualification)
 			const authority = createLogicalDefinition('authority', 'Authority', [
 				createRule(
 					'never',
@@ -353,7 +355,28 @@ describe('helpers', () => {
 			if (resolved.reasoning !== 'logical') throw new Error('expected logical authority')
 			const rater = createRater()
 			const rating = rater.rate([baseLine], eligibleSubject)
-			const approved = buildProgramResult(
+			const definition = buildAuthorityProgram(authority)
+			const approved = buildProgramResult(definition, qualification, rating, [], 'eligible', {
+				authority: resolved,
+			})
+			expect(approved.disposition).toBe('approved')
+
+			const limited = buildProgramResult(
+				definition,
+				qualification,
+				rating,
+				[{ id: 'manual', effect: 'limit', state: 'met', checks: [] }],
+				'conditional',
+				{ authority: resolved },
+			)
+			expect(limited.disposition).toBeUndefined()
+
+			const unrated = buildProgramResult(definition, qualification, undefined, [], 'unrated', {
+				authority: resolved,
+			})
+			expect(unrated.disposition).toBeUndefined()
+
+			const unauthored = buildProgramResult(
 				standardProgramDefinition,
 				qualification,
 				rating,
@@ -361,27 +384,8 @@ describe('helpers', () => {
 				'eligible',
 				{ authority: resolved },
 			)
-			expect(approved.disposition).toBe('approved')
-
-			const limited = buildProgramResult(
-				standardProgramDefinition,
-				qualification,
-				rating,
-				[{ id: 'manual', effect: 'limit', state: 'met', premises: [] }],
-				'conditional',
-				{ authority: resolved },
-			)
-			expect(limited.disposition).toBeUndefined()
-
-			const unrated = buildProgramResult(
-				standardProgramDefinition,
-				qualification,
-				undefined,
-				[],
-				'unrated',
-				{ authority: resolved },
-			)
-			expect(unrated.disposition).toBeUndefined()
+			expect(unauthored.disposition).toBeUndefined()
+			expect(unauthored.refusals).toEqual([{ cause: 'malformed', path: ['authority'] }])
 			rater.destroy()
 			engine.destroy()
 		})
@@ -834,7 +838,7 @@ describe('helpers', () => {
 		})
 
 		it('folds a failed gate LogicalResult into a failed AggregateResult', () => {
-			const qualification = buildQualificationResult({ eligibility: 'eligible' })
+			const qualification = buildQualificationAnswer(standardQualification)
 			const subjectResult = buildProgramResult(
 				standardProgramDefinition,
 				qualification,
@@ -843,19 +847,12 @@ describe('helpers', () => {
 				'eligible',
 			)
 			const failedGates = {
-				reasoning: 'logical' as const,
-				conclusion: 'unmet' as const,
-				rules: [],
-				count: 0,
-				success: false,
+				...unreadLogicalResult,
 				trace: ['gate trace entry'],
-				errors: ['gate error entry'],
-				faults: [],
-				repairs: [],
-				defaulted: [],
+				refusals: [{ cause: 'depth' as const, depth: 10 }],
 			}
 			const aggregate = buildAggregateResult(
-				standardProgramDefinition,
+				buildAggregateGateProgram(100),
 				[subjectResult],
 				[],
 				[],
@@ -864,7 +861,7 @@ describe('helpers', () => {
 				{ gates: failedGates },
 			)
 			expect(aggregate.success).toBe(false)
-			expect(aggregate.errors).toContain('gate error entry')
+			expect(aggregate.refusals).toEqual([{ cause: 'depth', path: ['aggregate'], depth: 10 }])
 			expect(aggregate.trace).toContain('gate trace entry')
 		})
 	})
@@ -965,8 +962,22 @@ describe('helpers', () => {
 			const resolved = engine.reason({ id: 'risk-1', blocked: true }, definition)
 			if (resolved.reasoning !== 'logical') throw new Error('expected logical result')
 			const limits = buildLimitDeterminations(definition, resolved, { id: 'risk-1', blocked: true })
-			expect(limits).toHaveLength(1)
-			expect(limits[0]?.effect).toBe('limit')
+			expect(limits).toEqual([
+				{
+					id: 'fire',
+					effect: 'limit',
+					state: 'met',
+					message: ['Blocked for ', { field: ['id'], actual: 'risk-1' }],
+					checks: [
+						{
+							check: { field: 'blocked', operator: 'equals', value: true },
+							state: 'met',
+							actual: true,
+						},
+					],
+				},
+			])
+			expect(limits[0]?.checks).not.toBe(resolved.rules[0]?.checks)
 			engine.destroy()
 		})
 
@@ -1008,27 +1019,27 @@ describe('helpers', () => {
 	})
 
 	describe('buildNoticeDeterminations edges', () => {
-		it('interpolates a missing token to an empty string', () => {
+		it('gives a missing token a slot with no value', () => {
 			const notices = buildNoticeDeterminations([buildNotice('n', 'Value {{missing}}')], {
 				id: 'x',
 			})
-			expect(notices[0]?.message).toBe('Value ')
+			expect(notices[0]?.message).toEqual(['Value ', { field: ['missing'], actual: undefined }])
 		})
 
-		it('interpolates a nested path token', () => {
+		it('reads a nested path token', () => {
 			const notices = buildNoticeDeterminations([buildNotice('n', 'City {{location.city}}')], {
 				id: 'x',
 				location: { city: 'NYC' },
 			})
-			expect(notices[0]?.message).toBe('City NYC')
+			expect(notices[0]?.message).toEqual(['City ', { field: ['location', 'city'], actual: 'NYC' }])
 		})
 
-		it('groups a numeric value with en-US thousands separators', () => {
+		it('holds a number raw, and formats nothing', () => {
 			const notices = buildNoticeDeterminations([buildNotice('n', 'Total {{amount}}')], {
 				id: 'x',
 				amount: 1234567,
 			})
-			expect(notices[0]?.message).toBe('Total 1,234,567')
+			expect(notices[0]?.message).toEqual(['Total ', { field: ['amount'], actual: 1234567 }])
 		})
 	})
 
@@ -1247,9 +1258,9 @@ describe('matchesNumberField', () => {
 })
 
 describe('buildAggregateResult, on what its parts say', () => {
-	it('reads a gate that failed and said nothing as a failed batch that says so', () => {
+	it('reads a gate that failed and named nothing as silent', () => {
 		const aggregate = buildAggregateResult(
-			standardProgramDefinition,
+			buildAggregateGateProgram(100),
 			[],
 			[],
 			[],
@@ -1258,10 +1269,30 @@ describe('buildAggregateResult, on what its parts say', () => {
 			{ gates: unreadLogicalResult },
 		)
 		expect(aggregate.success).toBe(false)
-		expect(aggregate.errors).toEqual(['The batch failed and said nothing'])
+		expect(aggregate.refusals).toEqual([{ cause: 'silent', path: ['aggregate'] }])
 	})
 
-	it('reads an error a gate names as failure, whatever the gate calls success', () => {
+	it('reads a refusal a gate names as failure, whatever the gate calls success', () => {
+		const definition = buildAggregateGateProgram(100)
+		const gates = definition.aggregate?.gates
+		if (gates === undefined) throw new Error('The aggregate-gate program declares gates')
+		const aggregate = buildAggregateResult(
+			definition,
+			[],
+			[],
+			[],
+			buildEmptyTallies([]),
+			{},
+			{ gates: buildLogicalAnswer(gates, { refusals: [{ cause: 'depth', depth: 10 }] }) },
+		)
+		expect(aggregate.success).toBe(false)
+		expect(aggregate.refusals).toEqual([
+			{ cause: 'depth', path: ['aggregate'], depth: 10 },
+			{ cause: 'malformed', path: ['aggregate'] },
+		])
+	})
+
+	it('reads a gate result beside a definition with no gates as malformed', () => {
 		const aggregate = buildAggregateResult(
 			standardProgramDefinition,
 			[],
@@ -1269,10 +1300,582 @@ describe('buildAggregateResult, on what its parts say', () => {
 			[],
 			buildEmptyTallies([]),
 			{},
-			{ gates: { ...unreadLogicalResult, success: true, conclusion: 'unmet', errors: ['failed'] } },
+			{ gates: { ...unreadLogicalResult, refusals: [{ cause: 'depth', depth: 10 }] } },
+		)
+		expect(aggregate.refusals).toEqual([
+			{ cause: 'depth', path: ['aggregate'], depth: 10 },
+			{ cause: 'malformed', path: ['aggregate'] },
+		])
+	})
+
+	it('reads a subject that failed and named nothing as silent, once', () => {
+		const subject = buildProgramResult(
+			standardProgramDefinition,
+			buildQualificationAnswer(standardQualification),
+			undefined,
+			[],
+			'eligible',
+		)
+		const failed = { ...subject, success: false }
+		const aggregate = buildAggregateResult(
+			standardProgramDefinition,
+			[failed, subject, failed],
+			[],
+			[],
+			buildEmptyTallies([]),
+			{},
 		)
 		expect(aggregate.success).toBe(false)
-		expect(aggregate.errors).toEqual(['failed'])
+		expect(aggregate.refusals).toEqual([{ cause: 'silent', path: ['aggregate'] }])
+	})
+})
+
+describe('collectValidation', () => {
+	const invalid = {
+		errors: ['authority: Reason engine returned invalid validation result'],
+		warnings: [],
+	}
+
+	it('gives each text under the part', () => {
+		const answer = { valid: false, errors: ['a'], warnings: ['b'] }
+		expect(collectValidation('authority', 'Reason engine', answer)).toEqual({
+			errors: ['authority: a'],
+			warnings: ['authority: b'],
+		})
+		const valid = { valid: true, errors: [], warnings: [] }
+		expect(collectValidation('authority', 'Reason engine', valid)).toEqual({
+			errors: [],
+			warnings: [],
+		})
+	})
+
+	it('refuses an answer that is none, and one that is not valid and names nothing', () => {
+		const revocable = Proxy.revocable({}, {})
+		revocable.revoke()
+		for (const answer of [
+			...[undefined, null, 1, [], {}, revocable.proxy],
+			{ valid: true, errors: [1], warnings: [] },
+			{ valid: false, errors: [], warnings: [] },
+		]) {
+			expect(collectValidation('authority', 'Reason engine', answer)).toEqual(invalid)
+		}
+	})
+
+	it('reads the answer once', () => {
+		const answer = { valid: false, errors: ['a'], warnings: [] }
+		for (const [member, later] of [
+			['errors', []],
+			['valid', true],
+		] as const) {
+			const shifting = createShiftingAnswer(answer, member, later)
+			expect(collectValidation('authority', 'Reason engine', shifting).errors).toEqual([
+				'authority: a',
+			])
+		}
+	})
+})
+
+describe('settleVerdict', () => {
+	const fault = { reason: 'missing', path: 'age', expected: 'number' } as const
+	const refusal = { cause: 'depth', depth: 10 } as const
+	const contradiction = { cause: 'malformed', rule: 'r' } as const
+
+	it('returns a part whose verdict agrees with what it names', () => {
+		for (const part of [
+			{ success: true, refusals: [], faults: [] },
+			{ success: false, refusals: [refusal], faults: [] },
+			{ success: false, refusals: [], faults: [fault] },
+		]) {
+			expect(settleVerdict(part)).toBe(part)
+		}
+		const failed = { success: false, refusals: [refusal], faults: [] }
+		expect(settleVerdict(failed, [contradiction])).toBe(failed)
+	})
+
+	it('fails a success beside a refusal, a fault, or a contradiction, and names a silent failure', () => {
+		const success = { success: true, refusals: [], faults: [] }
+		expect(settleVerdict({ ...success, refusals: [refusal] }).refusals).toEqual([
+			refusal,
+			{ cause: 'malformed' },
+		])
+		expect(settleVerdict({ ...success, faults: [fault] })).toEqual({
+			success: false,
+			refusals: [{ cause: 'malformed' }],
+			faults: [fault],
+		})
+		expect(settleVerdict(success, [contradiction])).toEqual({
+			success: false,
+			refusals: [contradiction],
+			faults: [],
+		})
+		expect(settleVerdict({ ...success, success: false, extra: 1 }, [contradiction])).toEqual({
+			success: false,
+			refusals: [{ cause: 'silent' }],
+			faults: [],
+			extra: 1,
+		})
+	})
+})
+
+describe('collectAddedRefusals', () => {
+	it('names what settling added, a failure on its own word, and nothing for a success', () => {
+		const part = { success: true, refusals: [], faults: [] }
+		expect(collectAddedRefusals('cap', part, part)).toEqual([])
+		const value = { cause: 'value', actual: 1 } as const
+		const beside = { ...part, refusals: [value] }
+		expect(collectAddedRefusals('cap', beside, settleVerdict(beside))).toEqual([
+			{ cause: 'malformed', path: ['cap'] },
+		])
+		const failed = { ...beside, success: false }
+		expect(collectAddedRefusals('cap', failed, settleVerdict(failed))).toEqual([
+			{ cause: 'malformed', path: ['cap'] },
+		])
+		const silent = { ...part, success: false }
+		expect(collectAddedRefusals('cap', silent, settleVerdict(silent))).toEqual([
+			{ cause: 'silent', path: ['cap'] },
+		])
+	})
+})
+
+describe('settleQualification', () => {
+	const cap = createQuantitativeDefinition('cap', 'Cap', [
+		createFactorGroup('limit', 'sum', [createStaticFactor('base', 1)]),
+	])
+	const gates = createLogicalDefinition('gates', 'Gates', [
+		createRule('a', [createAtom('x', 'equals', 1)], createAtom('blocked', 'equals', true)),
+		createRule('b', [createAtom('y', 'equals', 1)], createAtom('marked', 'equals', true)),
+	])
+	const later = createLogicalDefinition('later', 'Later', [
+		createRule('c', [createAtom('z', 'equals', 1)], createAtom('noted', 'equals', true)),
+	])
+	const definition = createQualificationDefinition('q', 'Q', [cap, gates, later], {
+		rulings: [
+			createRuling('a-ruling', 'gates', 'a', 'restriction'),
+			createRuling('b-ruling', 'gates', 'b', 'condition'),
+			createRuling('c-ruling', 'later', 'c', 'referral'),
+		],
+	})
+	const answer = buildQualificationAnswer(definition)
+
+	it('returns a whole answer as it came, and settles a settled one no further', () => {
+		expect(settleQualification(answer, definition)).toBe(answer)
+		const settled = settleQualification({ ...answer, findings: [] }, definition)
+		expect(settleQualification(settled, definition)).toBe(settled)
+	})
+
+	it('names each ruling and each quantitative pass a success omits', () => {
+		const settled = settleQualification({ ...answer, findings: [], derivations: [] }, definition)
+		expect(settled.success).toBe(false)
+		expect(settled.eligibility).toBe('referral')
+		expect(settled.refusals).toEqual([
+			{ cause: 'malformed', path: ['cap'] },
+			{ cause: 'malformed', path: ['gates'], rule: 'a' },
+			{ cause: 'malformed', path: ['gates'], rule: 'b' },
+			{ cause: 'malformed', path: ['later'], rule: 'c' },
+		])
+	})
+
+	it('asks nothing of a pass after the one whose unscoped restriction is met', () => {
+		const met = answer.findings
+			.filter(({ pass }) => pass === 'gates')
+			.map((finding) => ({ ...finding, state: finding.rule === 'a' ? 'met' : finding.state }))
+		const denied = { ...answer, eligibility: 'ineligible', findings: met } as const
+		expect(settleQualification(denied, definition)).toBe(denied)
+		const scoped = { ...denied, findings: met.map((finding) => ({ ...finding, scope: 'wind' })) }
+		expect(settleQualification(scoped, definition).refusals).toEqual([
+			{ cause: 'malformed', path: ['later'], rule: 'c' },
+		])
+		const bare = { ...denied, findings: met.filter(({ rule }) => rule === 'a') }
+		expect(settleQualification(bare, definition).refusals).toEqual([
+			{ cause: 'malformed', path: ['gates'], rule: 'b' },
+		])
+		expect(settleQualification(bare, definition).eligibility).toBe('ineligible')
+	})
+
+	it('asks nothing of a failure, and no ruling on a pass the definition does not hold', () => {
+		const failed = {
+			...answer,
+			success: false,
+			findings: [],
+			refusals: [{ cause: 'depth' }],
+			eligibility: 'referral',
+		} as const
+		expect(settleQualification(failed, definition)).toBe(failed)
+		const dangling = createQualificationDefinition('q', 'Q', [], {
+			rulings: [createRuling('x', 'gone', 'x', 'referral')],
+		})
+		const empty = buildQualificationResult({ eligibility: 'eligible' })
+		expect(settleQualification(empty, dangling)).toBe(empty)
+	})
+
+	it("settles each derivation's own verdict, and carries what that contradicts", () => {
+		const derivation = { id: 'cap', value: 1, success: true, trace: [], refusals: [], faults: [] }
+		const fault = { reason: 'missing', path: 'age', expected: 'number' } as const
+		const entries = [
+			[
+				{ ...derivation, value: Number.NaN },
+				{ cause: 'malformed', actual: Number.NaN },
+			],
+			[{ ...derivation, faults: [fault] }, { cause: 'malformed' }],
+			[{ ...derivation, success: false }, { cause: 'silent' }],
+		] as const
+		for (const [entry, refusal] of entries) {
+			const settled = settleQualification({ ...answer, derivations: [entry] }, definition)
+			expect(settled.derivations[0]?.success).toBe(false)
+			expect(settled.derivations[0]?.refusals).toEqual([refusal])
+			expect(settled.refusals).toEqual([{ ...refusal, path: ['cap'] }])
+		}
+	})
+
+	it('names each unread finding of a success', () => {
+		const findings = answer.findings.map((finding) => ({ ...finding, state: 'unread' as const }))
+		expect(settleQualification({ ...answer, findings }, definition).refusals).toEqual([
+			{ cause: 'malformed', path: ['gates'], rule: 'a' },
+			{ cause: 'malformed', path: ['gates'], rule: 'b' },
+			{ cause: 'malformed', path: ['later'], rule: 'c' },
+		])
+	})
+})
+
+describe('settleRating', () => {
+	const line = buildLineDefinition(
+		'line',
+		'Line',
+		createQuantitativeDefinition('rate', 'Rate', [
+			createFactorGroup('drivers', 'sum', [
+				createStaticFactor('a', 1),
+				createStaticFactor('b', 1),
+				createStaticFactor('off', 1, { enabled: false }),
+			]),
+			createFactorGroup('off', 'sum', [createStaticFactor('c', 1)], { enabled: false }),
+		]),
+	)
+	const whole = buildLineAnswer(line)
+	const answer = buildRatingResult({ lines: [whole], total: 1 })
+
+	it('returns a whole answer as it came, and settles a settled one no further', () => {
+		expect(settleRating(answer, [line])).toBe(answer)
+		const settled = settleRating({ ...answer, lines: [] }, [line])
+		expect(settleRating(settled, [line])).toBe(settled)
+	})
+
+	it('names each enabled group and factor a line omits, on the worksheet and the rating', () => {
+		const groups = whole.worksheet.groups
+		const bare = groups
+			.filter(({ id }) => id === 'drivers')
+			.map((group) => ({ ...group, factors: group.factors.filter(({ id }) => id === 'a') }))
+		const factor = { cause: 'malformed', group: 'drivers', factor: 'b' }
+		const partial = settleRating({ ...answer, lines: [buildLineAnswer(line, { groups: bare })] }, [
+			line,
+		])
+		expect(partial.lines[0]?.worksheet.refusals).toEqual([factor])
+		expect(partial.lines[0]?.worksheet.success).toBe(false)
+		expect(Object.hasOwn(partial.lines[0] ?? {}, 'amount')).toBe(false)
+		expect(Object.hasOwn(partial, 'total')).toBe(false)
+		expect(partial.refusals).toEqual([{ ...factor, path: ['line'] }])
+		const none = settleRating({ ...answer, lines: [buildLineAnswer(line, { groups: [] })] }, [line])
+		expect(none.refusals).toEqual([{ cause: 'malformed', path: ['line'], group: 'drivers' }])
+	})
+
+	it('names each line it omits, and each it was not asked for', () => {
+		const ghost = { ...whole, id: 'ghost' }
+		expect(settleRating({ ...answer, lines: [ghost] }, [line]).refusals).toEqual([
+			{ cause: 'malformed', path: ['line'] },
+			{ cause: 'malformed', path: ['ghost'] },
+		])
+	})
+
+	it("settles each worksheet's own verdict, and carries what that contradicts", () => {
+		const value = { cause: 'value' } as const
+		const entries = [
+			[{ value: Number.NaN }, [{ cause: 'malformed', actual: Number.NaN }], 'malformed'],
+			[{ refusals: [value] }, [value, { cause: 'malformed' }], 'malformed'],
+			[{ success: false }, [{ cause: 'silent' }], 'silent'],
+			[{ success: false, refusals: [value] }, [value], 'malformed'],
+		] as const
+		for (const [overrides, refusals, cause] of entries) {
+			const settled = settleRating({ ...answer, lines: [buildLineAnswer(line, overrides)] }, [line])
+			expect(settled.lines[0]?.worksheet.refusals).toEqual(refusals)
+			expect(settled.lines[0]?.worksheet.success).toBe(false)
+			expect(settled.lines[0]?.amount).toBeUndefined()
+			expect(settled.refusals.map((entry) => [entry.cause, entry.path])).toEqual([
+				[cause, ['line']],
+			])
+			expect(settled.total).toBeUndefined()
+		}
+	})
+
+	it('refuses a total that is not finite, and asks nothing more of a failure', () => {
+		expect(settleRating({ ...answer, total: Number.NaN }, [line])).toEqual({
+			...buildRatingResult({ lines: [whole], success: false }),
+			refusals: [{ cause: 'malformed', actual: Number.NaN }],
+		})
+		const refusals = [{ cause: 'value', path: ['line'] }] as const
+		const failed = buildRatingResult({ success: false, refusals })
+		expect(settleRating(failed, [line])).toBe(failed)
+		expect(settleRating(buildRatingResult({ success: false }), []).refusals).toEqual([
+			{ cause: 'silent' },
+		])
+	})
+})
+
+describe('collectQualificationRefusals', () => {
+	const count = { reason: 'missing', path: ['aggregate', 'count'], expected: 'number' } as const
+	const finding = {
+		id: 'big',
+		pass: 'gates',
+		rule: 'big',
+		effect: 'referral',
+		state: 'unread',
+		checks: [
+			{ check: createCheck('age', 'from', 18), state: 'unread', actual: undefined },
+			{
+				check: createCheck(['aggregate', 'count'], 'above', 0),
+				state: 'unread',
+				actual: 'many',
+			},
+		],
+	} as const
+
+	it('names the pass, the rule, and the check that read the projection', () => {
+		const result = buildQualificationResult({
+			eligibility: 'referral',
+			success: false,
+			findings: [finding],
+			faults: [count, { reason: 'missing', path: 'age', expected: 'number' }],
+		})
+		expect(collectQualificationRefusals(result)).toEqual([
+			{
+				cause: 'unread',
+				path: ['qualification', 'gates'],
+				rule: 'big',
+				field: ['aggregate', 'count'],
+				operator: 'above',
+				actual: 'many',
+			},
+		])
+	})
+
+	it('names the pass of a derivation that faulted, and no pass where nothing says which', () => {
+		const derivation = {
+			id: 'size',
+			value: 0,
+			success: false,
+			trace: [],
+			refusals: [],
+			faults: [count],
+		}
+		const result = buildQualificationResult({
+			eligibility: 'referral',
+			success: false,
+			derivations: [derivation],
+			faults: [count],
+		})
+		expect(collectQualificationRefusals(result)).toEqual([
+			{ cause: 'unread', path: ['qualification', 'size'], field: ['aggregate', 'count'] },
+		])
+		expect(collectQualificationRefusals({ ...result, derivations: [] })).toEqual([
+			{ cause: 'unread', path: ['qualification'], field: ['aggregate', 'count'] },
+		])
+	})
+
+	it('opens each own path with the part, and leaves an input to the faults', () => {
+		const result = buildQualificationResult({
+			eligibility: 'referral',
+			success: false,
+			refusals: [
+				{ cause: 'depth', path: ['gates'] },
+				{ cause: 'thrown', message: 'no' },
+			],
+			faults: [{ reason: 'missing', path: 'age', expected: 'number' }],
+		})
+		expect(collectQualificationRefusals(result)).toEqual([
+			{ cause: 'depth', path: ['qualification', 'gates'] },
+			{ cause: 'thrown', path: ['qualification'], message: 'no' },
+		])
+	})
+})
+
+describe('collectRatingRefusals', () => {
+	const count = { reason: 'missing', path: ['aggregate', 'count'], expected: 'number' } as const
+	const factored = buildFactorProgram([createFieldFactor('size', ['aggregate', 'count'])])
+
+	it('names each line that read the projection, and the factor its definition holds', () => {
+		const failed = { success: false, faults: [count] }
+		const result = buildRatingResult({
+			success: false,
+			lines: [buildRatedLine('line', failed), buildRatedLine('other', failed)],
+			faults: [count],
+		})
+		const line = { cause: 'unread', path: ['rating', 'line'], field: ['aggregate', 'count'] }
+		expect(collectRatingRefusals(result, factored.rating)).toEqual([
+			{ ...line, group: 'drivers', factor: 'size' },
+			{ ...line, path: ['rating', 'other'] },
+		])
+		expect(collectRatingRefusals(result)[0]).toEqual(line)
+	})
+
+	it('names no line where none holds the fault, and leaves an input to the faults', () => {
+		const input = { reason: 'missing', path: 'age', expected: 'number' } as const
+		expect(
+			collectRatingRefusals(buildRatingResult({ success: false, faults: [count, input] })),
+		).toEqual([{ cause: 'unread', path: ['rating'], field: ['aggregate', 'count'] }])
+	})
+
+	it('opens each own path with the part', () => {
+		const refusals = [
+			{ cause: 'value', path: ['line'] },
+			{ cause: 'value', actual: Number.NaN },
+		] as const
+		expect(collectRatingRefusals(buildRatingResult({ success: false, refusals }))).toEqual([
+			{ cause: 'value', path: ['rating', 'line'] },
+			{ cause: 'value', path: ['rating'], actual: Number.NaN },
+		])
+		expect(collectRatingRefusals(buildRatingResult({ total: 0 }))).toEqual([])
+	})
+})
+
+describe('collectLogicalRefusals', () => {
+	const never = { id: 'never', state: 'unmet', premises: ['unmet'], checks: [] } as const
+	const total = { reason: 'missing', path: ['outcome', 'total'], expected: 'number' } as const
+
+	it('adds nothing to an answer that holds', () => {
+		expect(
+			collectLogicalRefusals('authority', buildLogicalAnswer(cleanAuthority), cleanAuthority),
+		).toEqual([])
+	})
+
+	it('opens each path with the part alone, whatever the definition is called', () => {
+		const answer = buildLogicalAnswer(cleanAuthority, {
+			success: false,
+			refusals: [{ cause: 'depth', depth: 10 }],
+		})
+		expect(collectLogicalRefusals('aggregate', answer, cleanAuthority)).toEqual([
+			{ cause: 'depth', path: ['aggregate'], depth: 10 },
+		])
+	})
+
+	it('names the rule and the check of an unread projection, and neither where nothing says', () => {
+		const answer = buildLogicalAnswer(cleanAuthority, {
+			success: false,
+			conclusion: 'unread',
+			rules: [
+				{
+					...never,
+					state: 'unread',
+					checks: [
+						{
+							check: createCheck(['outcome', 'total'], 'above', 1),
+							state: 'unread',
+							actual: undefined,
+						},
+					],
+				},
+			],
+			faults: [total, { ...total, path: ['outcome', 'scopes'] }],
+		})
+		expect(collectLogicalRefusals('authority', answer, cleanAuthority)).toEqual([
+			{
+				cause: 'unread',
+				path: ['authority'],
+				rule: 'never',
+				field: ['outcome', 'total'],
+				operator: 'above',
+			},
+			{ cause: 'unread', path: ['authority'], field: ['outcome', 'scopes'] },
+		])
+	})
+
+	it('refuses a met rule the definition does not hold, on a failure as on a success', () => {
+		const ghost = { ...never, id: 'ghost', state: 'met' } as const
+		const answer = buildLogicalAnswer(cleanAuthority, { rules: [never, ghost] })
+		const refusal = { cause: 'malformed', path: ['authority'], rule: 'ghost' }
+		expect(collectLogicalRefusals('authority', answer, cleanAuthority)).toEqual([refusal])
+		const failed = { ...answer, success: false, refusals: [{ cause: 'depth' as const }] }
+		expect(collectLogicalRefusals('authority', failed, cleanAuthority)).toEqual([
+			{ cause: 'depth', path: ['authority'] },
+			refusal,
+		])
+		const unmet = { ...answer, rules: [never, { ...ghost, state: 'unmet' as const }] }
+		expect(collectLogicalRefusals('authority', unmet, cleanAuthority)).toEqual([])
+	})
+
+	it('refuses an unsettled conclusion once, and an answer with no definition', () => {
+		const answer = buildLogicalAnswer(cleanAuthority, { conclusion: 'unread' })
+		expect(collectLogicalRefusals('authority', answer, cleanAuthority)).toEqual([
+			{ cause: 'malformed', path: ['authority'] },
+		])
+		const omitted = { ...answer, rules: [] }
+		expect(collectLogicalRefusals('authority', omitted, cleanAuthority)).toEqual([
+			{ cause: 'malformed', path: ['authority'], rule: 'never' },
+		])
+		expect(collectLogicalRefusals('authority', buildLogicalAnswer(cleanAuthority))).toEqual([
+			{ cause: 'malformed', path: ['authority'] },
+		])
+	})
+})
+
+describe('matchesUnreadCheck', () => {
+	const check = createCheck(['aggregate', 'count'], 'above', 0)
+
+	it('matches an unread check of the field, and no settled one or other field', () => {
+		const unread = { check, state: 'unread', actual: undefined } as const
+		expect(matchesUnreadCheck(unread, ['aggregate', 'count'])).toBe(true)
+		expect(matchesUnreadCheck({ ...unread, state: 'met' }, ['aggregate', 'count'])).toBe(false)
+		expect(matchesUnreadCheck(unread, ['aggregate', 'sums'])).toBe(false)
+	})
+})
+
+describe('faultToRefusal', () => {
+	const fault = { reason: 'missing', path: ['outcome', 'total'], expected: 'number' } as const
+	const check = createCheck(['outcome', 'total'], 'above', 1)
+
+	it('holds the path, what located it, and the field, and no member it was not given', () => {
+		expect(faultToRefusal(fault, ['rating', 'line'], { group: 'g', factor: 'f' })).toStrictEqual({
+			cause: 'unread',
+			path: ['rating', 'line'],
+			group: 'g',
+			factor: 'f',
+			field: ['outcome', 'total'],
+		})
+	})
+
+	it("holds the check's operator, and what it read only when it read something", () => {
+		const refusal = {
+			cause: 'unread',
+			path: ['authority'],
+			field: ['outcome', 'total'],
+			operator: 'above',
+		}
+		expect(
+			faultToRefusal(fault, ['authority'], {}, { check, state: 'unread', actual: undefined }),
+		).toStrictEqual(refusal)
+		expect(
+			faultToRefusal(fault, ['authority'], {}, { check, state: 'unread', actual: null }),
+		).toStrictEqual({ ...refusal, actual: null })
+	})
+})
+
+describe('projectDetermination', () => {
+	it('projects each slot and check, and leaves the authored texts', () => {
+		expect(projectDetermination(DETERMINATION)).toEqual({
+			id: 'limit',
+			effect: 'limit',
+			state: 'met',
+			message: ['Total ', { field: ['outcome', 'total'], actual: null }],
+			checks: [
+				{
+					check: { field: ['outcome', 'total'], operator: 'above', value: undefined },
+					state: 'met',
+					actual: undefined,
+				},
+			],
+		})
+	})
+
+	it('keeps an absent message absent', () => {
+		const { message: _message, ...bare } = DETERMINATION
+		expect(Object.hasOwn(projectDetermination(bare), 'message')).toBe(false)
 	})
 })
 
@@ -1283,7 +1886,7 @@ describe('buildRefusedQualification', () => {
 			faults: [fault],
 			repairs: [],
 			defaulted: [],
-			errors: ['Field "x" is not declared'],
+			refusals: [{ cause: 'definition' }],
 		})
 		expect(refused).toEqual({
 			id: 'q',
@@ -1294,7 +1897,7 @@ describe('buildRefusedQualification', () => {
 			derivations: [],
 			success: false,
 			trace: [],
-			errors: ['Field "x" is not declared'],
+			refusals: [{ cause: 'definition' }],
 			faults: [fault],
 			repairs: [],
 			defaulted: [],

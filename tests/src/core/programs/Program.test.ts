@@ -18,6 +18,7 @@ import {
 } from '@src/core'
 import {
 	booleanShape,
+	isRecord,
 	nullableShape,
 	nullShape,
 	numberShape,
@@ -41,8 +42,11 @@ import {
 	createRule,
 	createStaticFactor,
 	isReasonValidationResult,
+	PROJECTION_NODE_LIMIT,
 } from '@orkestrel/reason'
-import type { Subject } from '@orkestrel/reason'
+import type { QualificationResult } from '@orkestrel/qualifier'
+import type { RatingResult } from '@orkestrel/rater'
+import type { LogicalResult, Subject } from '@orkestrel/reason'
 import { captureError, createRecorder } from '@orkestrel/test'
 import {
 	ProgramEventCursor,
@@ -54,8 +58,18 @@ import {
 	brokenAuthorityProgramDefinition,
 	buildAggregateGateProgram,
 	buildAuthorityProgram,
+	buildBrokenLogicalDefinition,
+	buildCountProgram,
 	buildEligibilityOnlyNoticeMissingScopeDefinition,
+	baseLine,
+	buildLineAnswer,
+	buildLogicalAnswer,
+	buildQualificationAnswer,
 	buildQualificationResult,
+	buildRatingResult,
+	createCountedAnswer,
+	createShiftingAnswer,
+	requireVerdict,
 	buildHostileSubject,
 	buildLargeBatch,
 	cleanAuthority,
@@ -157,19 +171,19 @@ describe('Program', () => {
 			engine.destroy()
 		})
 
-		it('passes a conforming class qualification result through unchanged', () => {
+		it('owns a conforming class qualification result, its published members equal', () => {
 			const source = createQualifier()
-			const qualification = createQualificationResultClass(
-				source.qualify(eligibleSubject, standardQualification),
-			)
+			const answer = source.qualify(eligibleSubject, standardQualification)
+			const qualification = createQualificationResultClass(answer)
 			const qualifier = createFixedQualifier(qualification)
 			const program = createProgram(eligibilityOnlyProgramDefinition, {
 				qualifier,
 				validate: false,
 			})
 			const result = program.execute(eligibleSubject)
-			expect(result.qualification).toBe(qualification)
-			expect(Reflect.get(result.qualification, 'extension')).toBe(true)
+			expect(result.qualification).not.toBe(qualification)
+			expect(result.qualification).toEqual(answer)
+			expect(Reflect.get(result.qualification, 'extension')).toBeUndefined()
 			expect(result.status).toBe('eligible')
 			program.destroy()
 			qualifier.destroy()
@@ -178,11 +192,16 @@ describe('Program', () => {
 	})
 
 	describe('pass pipeline and notices', () => {
-		it('emits notice determinations interpolated against the original subject', () => {
+		it('emits notice determinations whose slots read the original subject', () => {
 			const program = createProgram(noticeProgramDefinition)
 			const result = program.execute(eligibleSubject)
 			const notice = result.determinations.find((entry) => entry.effect === 'notice')
-			expect(notice?.message).toBe('Program risk-eligible executed for true')
+			expect(notice?.message).toEqual([
+				'Program ',
+				{ field: ['id'], actual: 'risk-eligible' },
+				' executed for ',
+				{ field: ['licensed'], actual: true },
+			])
 			program.destroy()
 		})
 	})
@@ -298,7 +317,7 @@ describe('Program', () => {
 
 			const result = program.execute(eligibleSubject)
 			expect(result.rating?.total).toBe(100)
-			expect(result.determinations[0]?.message).toBe('Original notice')
+			expect(result.determinations[0]?.message).toEqual(['Original notice'])
 			program.destroy()
 		})
 
@@ -682,24 +701,28 @@ describe('Program', () => {
 		})
 	})
 
-	describe('aggregate-gate error propagation', () => {
-		it('folds gate engine errors into a failed AggregateResult while every subject succeeds', () => {
+	describe('aggregate-gate refusal propagation', () => {
+		it('folds gate engine refusals into a failed AggregateResult while every subject succeeds', () => {
 			const program = createProgram(brokenAggregateGateProgramDefinition, { validate: false })
 			const result = program.execute(batchSubjects)
 			expect(result.subjects.every((entry) => entry.success)).toBe(true)
 			expect(result.success).toBe(false)
-			expect(result.errors.length).toBeGreaterThan(0)
+			expect(result.refusals).toEqual([
+				{ cause: 'definition', path: ['aggregate'], rule: 'broken-aggregate-gates-rule' },
+			])
 			program.destroy()
 		})
 	})
 
-	describe('authority error suppression', () => {
+	describe('authority refusal suppression', () => {
 		it('suppresses the disposition and marks the result failed on a broken authority', () => {
 			const program = createProgram(brokenAuthorityProgramDefinition, { validate: false })
 			const result = program.execute({ id: 'broken-authority-subject' })
 			expect(result.success).toBe(false)
 			expect(result.disposition).toBeUndefined()
-			expect(result.errors.length).toBeGreaterThan(0)
+			expect(result.refusals).toEqual([
+				{ cause: 'definition', path: ['authority'], rule: 'broken-authority-gates-rule' },
+			])
 			program.destroy()
 		})
 	})
@@ -1128,7 +1151,7 @@ describe('Program — the door', () => {
 		expect(result.rating).toBeUndefined()
 		expect(result.success).toBe(false)
 		expect(result.faults).toEqual([{ reason: 'missing', path: ['licensed'], expected: 'boolean' }])
-		expect(result.errors).toEqual(['licensed: missing; expected boolean'])
+		expect(result.refusals).toEqual([])
 		expect(engine.calls).toEqual([])
 		program.destroy()
 		engine.destroy()
@@ -1151,7 +1174,7 @@ describe('Program — the door', () => {
 		program.destroy()
 	})
 
-	it('a notice interpolates what the door admitted', () => {
+	it('a notice reads what the door admitted', () => {
 		const program = createProgram(
 			buildProgramDefinition('n', 'N', standardProgramDefinition.qualification, undefined, {
 				shape,
@@ -1159,7 +1182,10 @@ describe('Program — the door', () => {
 			}),
 		)
 		const result = program.execute({ id: 'r', licensed: true })
-		expect(result.determinations[0]?.message).toBe('Note: none')
+		expect(result.determinations[0]?.message).toEqual([
+			'Note: ',
+			{ field: ['note'], actual: 'none' },
+		])
 		program.destroy()
 	})
 })
@@ -1278,7 +1304,15 @@ describe('Program — missing information reads incomplete', () => {
 		expect(result.disposition).toBeUndefined()
 		expect(result.faults).toEqual([])
 		expect(result.status).toBe('eligible')
-		expect(result.errors).toEqual(['outcome.total: missing; expected number'])
+		expect(result.refusals).toEqual([
+			{
+				cause: 'unread',
+				path: ['authority'],
+				rule: 'high',
+				field: ['outcome', 'total'],
+				operator: 'above',
+			},
+		])
 		program.destroy()
 	})
 
@@ -1655,7 +1689,8 @@ describe('Program — what validate refuses', () => {
 })
 
 describe('Program — what a borrowed part says', () => {
-	const eligible = buildQualificationResult({ eligibility: 'eligible' })
+	const eligible = buildQualificationAnswer(standardQualification)
+	const license = { cause: 'malformed', path: ['qualification', 'gates'], rule: 'licensed' }
 	const authored = buildProgramDefinition(
 		'p',
 		'P',
@@ -1684,61 +1719,389 @@ describe('Program — what a borrowed part says', () => {
 		expect(result.disposition).toBeUndefined()
 		expect(result.success).toBe(false)
 		expect(result.faults).toEqual([])
-		expect(result.errors.length).toBeGreaterThan(0)
+		expect(result.refusals).toHaveLength(1)
+		expect(result.refusals[0]?.cause).toBe('thrown')
+		expect(result.refusals[0]?.path).toEqual(['qualification'])
+		expect(result.qualification.refusals[0]?.path).toBeUndefined()
 		program.destroy()
 	})
 
 	it('an input fault suppresses a disposition, whatever a borrowed qualifier calls success', () => {
 		const fault = { reason: 'missing', path: 'age', expected: 'number' } as const
-		const qualifier = createFixedQualifier(
-			buildQualificationResult({ eligibility: 'ineligible', faults: [fault] }),
-		)
+		const qualifier = createFixedQualifier({
+			...eligible,
+			eligibility: 'ineligible',
+			faults: [fault],
+		})
 		const program = createProgram(authored, { qualifier, validate: false })
 		const result = program.execute({ id: 'a' })
 		expect(result.status).toBe('ineligible')
 		expect(result.disposition).toBeUndefined()
 		expect(result.success).toBe(false)
-		expect(result.errors).toEqual(['age: missing; expected number'])
+		expect(result.faults).toEqual([fault])
+		expect(result.qualification.success).toBe(false)
+		expect(result.qualification.refusals).toEqual([{ cause: 'malformed' }])
+		expect(result.refusals).toEqual([{ cause: 'malformed', path: ['qualification'] }])
 		program.destroy()
 		qualifier.destroy()
 	})
 
+	const never = { id: 'never', state: 'unmet', premises: ['unmet'], checks: [] } as const
+	const path = ['authority']
+	const silent = { cause: 'silent', path } as const
+	const malformed = { cause: 'malformed', path } as const
+
 	it.each([
-		['failed and said nothing', unreadLogicalResult],
-		['calls itself successful, reading unread', { ...unreadLogicalResult, success: true }],
+		['failed and named nothing', unreadLogicalResult, [silent]],
 		[
-			'holds an unread rule',
-			{
-				...unreadLogicalResult,
-				success: true,
-				conclusion: 'unmet' as const,
-				rules: [{ id: 'r', state: 'unread' as const, premises: ['unread' as const], checks: [] }],
-			},
+			'calls itself successful, and omits its rule',
+			{ ...unreadLogicalResult, success: true },
+			[{ ...malformed, rule: 'never' }],
 		],
-	])('an authority that %s approves nothing', (_name, resolved) => {
+		[
+			'calls itself successful beside an unread rule',
+			buildLogicalAnswer(cleanAuthority, { rules: [{ ...never, state: 'unread' }] }),
+			[{ ...malformed, rule: 'never' }],
+		],
+		[
+			'calls itself successful, concluding nothing read',
+			buildLogicalAnswer(cleanAuthority, { conclusion: 'unread' }),
+			[malformed],
+		],
+		[
+			'calls itself successful beside a refusal',
+			buildLogicalAnswer(cleanAuthority, { refusals: [{ cause: 'depth', depth: 10 }] }),
+			[{ cause: 'depth', depth: 10, path }, malformed],
+		],
+		[
+			'calls itself successful beside a fault',
+			buildLogicalAnswer(cleanAuthority, {
+				faults: [{ reason: 'missing', path: ['outcome', 'total'], expected: 'number' }],
+			}),
+			[malformed, { cause: 'unread', path, field: ['outcome', 'total'] }],
+		],
+		[
+			'meets a rule its definition does not hold',
+			buildLogicalAnswer(cleanAuthority, {
+				conclusion: 'met',
+				rules: [never, { ...never, id: 'ghost', state: 'met' }],
+			}),
+			[{ ...malformed, rule: 'ghost' }],
+		],
+	])('an authority that %s approves nothing', (_name, resolved, refusals) => {
 		const qualifier = createFixedQualifier(eligible)
 		const engine = createFixedEngine(resolved)
 		const program = createProgram(authored, { qualifier, engine, validate: false })
 		const result = program.execute({ id: 'a' })
 		expect(result.disposition).toBeUndefined()
 		expect(result.success).toBe(false)
-		expect(result.errors).toEqual(['The program failed and said nothing'])
+		expect(result.refusals).toEqual(refusals)
+		expect(result.determinations).toEqual([])
 		program.destroy()
 		engine.destroy()
 		qualifier.destroy()
 	})
 
-	it('errors mean failure, whatever a borrowed qualifier calls success', () => {
+	it('a silent authority is named beside a qualification that refused', () => {
 		const qualifier = createFixedQualifier(
-			buildQualificationResult({ eligibility: 'eligible', errors: ['failed'] }),
+			buildQualificationResult({
+				eligibility: 'referral',
+				success: false,
+				refusals: [{ cause: 'depth', path: ['gates'], depth: 10 }],
+			}),
 		)
-		const program = createProgram(authored, { qualifier, validate: false })
-		const result = program.execute({ id: 'a' })
+		const engine = createFixedEngine(unreadLogicalResult)
+		const program = createProgram(authored, { qualifier, engine, validate: false })
+		expect(program.execute({ id: 'a' }).refusals).toEqual([
+			{ cause: 'depth', path: ['qualification', 'gates'], depth: 10 },
+			silent,
+		])
+		program.destroy()
+		engine.destroy()
+		qualifier.destroy()
+	})
+
+	it.each<[string, QualificationResult, readonly unknown[]]>([
+		[
+			'a refusal',
+			{ ...eligible, refusals: [{ cause: 'depth' }] },
+			[
+				{ cause: 'depth', path: ['qualification'] },
+				{ cause: 'malformed', path: ['qualification'] },
+			],
+		],
+		[
+			'an unread finding',
+			{ ...eligible, findings: eligible.findings.map((entry) => ({ ...entry, state: 'unread' })) },
+			[license],
+		],
+		['no finding for its ruling', { ...eligible, findings: [] }, [license]],
+		[
+			'a derivation that refused',
+			{
+				...eligible,
+				derivations: [
+					{
+						id: 'cap',
+						value: 1,
+						success: false,
+						trace: [],
+						refusals: [{ cause: 'value' }],
+						faults: [],
+					},
+				],
+			},
+			[{ cause: 'malformed', path: ['qualification', 'cap'] }],
+		],
+	])('a borrowed qualifier that succeeds beside %s fails closed', (_name, resolved, refusals) => {
+		const rater = createRecordingRater()
+		const qualifier = createFixedQualifier(resolved)
+		const program = createProgram(
+			buildProgramDefinition('p', 'P', standardQualification, standardRating, {
+				authority: cleanAuthority,
+			}),
+			{ qualifier, rater, validate: false },
+		)
+		const result = requireVerdict(program.execute({ id: 'a' }))
 		expect(result.success).toBe(false)
-		expect(result.errors).toEqual(['failed'])
+		expect(result.refusals).toEqual(refusals)
+		expect(result.qualification.success).toBe(false)
+		expect(result.eligibility).toBe('referral')
+		expect(result.disposition).toBeUndefined()
+		expect(rater.count).toBe(0)
+		program.destroy()
+		qualifier.destroy()
+		rater.destroy()
+	})
+
+	const rated = buildLineAnswer(baseLine)
+
+	it.each<[string, RatingResult, readonly unknown[]]>([
+		[
+			'a refusal',
+			buildRatingResult({ lines: [rated], total: 1, refusals: [{ cause: 'value' }] }),
+			[
+				{ cause: 'value', path: ['rating'] },
+				{ cause: 'malformed', path: ['rating'] },
+			],
+		],
+		[
+			'a line that failed',
+			buildRatingResult({ lines: [buildLineAnswer(baseLine, { success: false })], total: 1 }),
+			[{ cause: 'silent', path: ['rating', 'base'] }],
+		],
+		[
+			'a worksheet that omits a group',
+			buildRatingResult({ lines: [buildLineAnswer(baseLine, { groups: [] })], total: 1 }),
+			[{ cause: 'malformed', path: ['rating', 'base'], group: 'amount' }],
+		],
+		[
+			'a total that is not finite',
+			buildRatingResult({ lines: [rated], total: Number.POSITIVE_INFINITY }),
+			[{ cause: 'malformed', path: ['rating'], actual: Number.POSITIVE_INFINITY }],
+		],
+		[
+			'no answer for its line',
+			buildRatingResult({ total: 1 }),
+			[{ cause: 'malformed', path: ['rating', 'base'] }],
+		],
+		[
+			'a line it was not asked for',
+			buildRatingResult({ lines: [rated, { ...rated, id: 'ghost' }], total: 2 }),
+			[{ cause: 'malformed', path: ['rating', 'ghost'] }],
+		],
+	])('a borrowed rater that succeeds beside %s fails closed', (_name, resolved, refusals) => {
+		const rater = createFixedRater(resolved)
+		const program = createProgram(buildAuthorityProgram(cleanAuthority), { rater, validate: false })
+		const result = requireVerdict(program.execute(eligibleSubject))
+		expect(result.success).toBe(false)
+		expect(result.refusals).toEqual(refusals)
+		expect(result.rating?.success).toBe(false)
+		expect(result.rating?.total).toBeUndefined()
+		expect(result.status).toBe('unrated')
+		expect(result.disposition).toBeUndefined()
+		program.destroy()
+		rater.destroy()
+	})
+
+	it('a borrowed qualifier or rater that fails and names nothing is silent', () => {
+		const qualifier = createFixedQualifier({ ...eligible, success: false })
+		const unqualified = createProgram(authored, { qualifier, validate: false })
+		const refused = requireVerdict(unqualified.execute({ id: 'a' }))
+		expect(refused.refusals).toEqual([{ cause: 'silent', path: ['qualification'] }])
+		expect(refused.qualification.refusals).toEqual([{ cause: 'silent' }])
+		expect(refused.status).toBe('referral')
+		unqualified.destroy()
+		qualifier.destroy()
+		const rater = createFixedRater(buildRatingResult({ success: false }))
+		const unrated = createProgram(standardProgramDefinition, { rater, validate: false })
+		const result = requireVerdict(unrated.execute(eligibleSubject))
+		expect(result.refusals).toEqual([{ cause: 'silent', path: ['rating'] }])
+		expect(result.rating?.refusals).toEqual([{ cause: 'silent' }])
+		unrated.destroy()
+		rater.destroy()
+	})
+
+	it.each<[string, keyof QualificationResult, unknown]>([
+		['success that turns false', 'success', false],
+		['refusals that arrive late', 'refusals', [{ cause: 'depth' }]],
+		['faults that arrive late', 'faults', [{ reason: 'extra', path: 'x' }]],
+		['findings that leave', 'findings', []],
+	])('reads a borrowed qualifier once: %s changes nothing', (_name, member, later) => {
+		const qualifier = createFixedQualifier(createShiftingAnswer(eligible, member, later))
+		const events = createRecorder<readonly [result: QualificationResult]>()
+		const program = createProgram(authored, {
+			qualifier,
+			validate: false,
+			on: { qualify: events.handler },
+		})
+		const result = requireVerdict(program.execute({ id: 'a' }))
+		expect(result.qualification).toEqual(eligible)
+		expect(events.calls).toEqual([[result.qualification]])
+		expect(result.disposition).toBe('approved')
+		program.destroy()
+		qualifier.destroy()
+	})
+
+	it('reads a borrowed qualifier whose success turns true as the failure it first gave', () => {
+		const failed = { ...eligible, success: false }
+		const qualifier = createFixedQualifier(createShiftingAnswer(failed, 'success', true))
+		const program = createProgram(authored, { qualifier, validate: false })
+		const result = requireVerdict(program.execute({ id: 'a' }))
+		expect(result.refusals).toEqual([{ cause: 'silent', path: ['qualification'] }])
 		expect(result.disposition).toBeUndefined()
 		program.destroy()
 		qualifier.destroy()
+	})
+
+	it.each<[string, keyof RatingResult, unknown]>([
+		['success that turns false', 'success', false],
+		['refusals that arrive late', 'refusals', [{ cause: 'value' }]],
+		['lines that leave', 'lines', []],
+		['a total that turns', 'total', Number.NaN],
+	])('reads a borrowed rater once: %s changes nothing', (_name, member, later) => {
+		const answer = buildRatingResult({ lines: [rated], total: 1 })
+		const rater = createFixedRater(createShiftingAnswer(answer, member, later))
+		const program = createProgram(standardProgramDefinition, { rater, validate: false })
+		const result = requireVerdict(program.execute(eligibleSubject))
+		expect(result.rating).toEqual(answer)
+		expect(result.status).toBe('eligible')
+		program.destroy()
+		rater.destroy()
+	})
+
+	it.each<[string, keyof LogicalResult, unknown]>([
+		['success that turns false', 'success', false],
+		['refusals that arrive late', 'refusals', [{ cause: 'depth' }]],
+		['rules that leave', 'rules', []],
+		['a conclusion that turns', 'conclusion', 'unread'],
+	])('reads a borrowed authority once: %s changes nothing', (_name, member, later) => {
+		const answer = createShiftingAnswer(buildLogicalAnswer(cleanAuthority), member, later)
+		const qualifier = createFixedQualifier(eligible)
+		const engine = createFixedEngine(answer)
+		const program = createProgram(authored, { qualifier, engine, validate: false })
+		const result = requireVerdict(program.execute({ id: 'a' }))
+		expect(result.refusals).toEqual([])
+		expect(result.disposition).toBe('approved')
+		program.destroy()
+		engine.destroy()
+		qualifier.destroy()
+	})
+
+	it('reads each member of each answer once, at every depth', () => {
+		const reads = createRecorder<readonly [path: string]>()
+		const check = { check: createCheck(['outcome', 'id'], 'equals', 'p'), state: 'met' } as const
+		const finding = {
+			...eligible.findings[0],
+			id: 'license',
+			pass: 'gates',
+			rule: 'licensed',
+			effect: 'condition',
+			state: 'met',
+			message: ['For ', { field: ['id'], actual: 'a' }],
+			checks: [{ ...check, actual: 'p' }],
+		} as const
+		const qualifier = createFixedQualifier(
+			createCountedAnswer({ ...eligible, findings: [finding] }, reads, 'qualification'),
+		)
+		const rater = createFixedRater(
+			createCountedAnswer(buildRatingResult({ lines: [rated], total: 1 }), reads, 'rating'),
+		)
+		const engine = createFixedEngine(
+			createCountedAnswer(
+				buildLogicalAnswer(conditionalAuthority, {
+					conclusion: 'met',
+					rules: [
+						{ id: 'manual', state: 'met', premises: ['met'], checks: [{ ...check, actual: 'p' }] },
+					],
+				}),
+				reads,
+				'authority',
+			),
+		)
+		const program = createProgram(buildAuthorityProgram(conditionalAuthority), {
+			qualifier,
+			rater,
+			engine,
+			validate: false,
+		})
+		const result = requireVerdict(program.execute(eligibleSubject))
+		expect(result.success).toBe(true)
+		expect(result.determinations.map((entry) => entry.id)).toEqual(['manual'])
+		// A list's iterator and length are the list's own protocol, and its entries are its members.
+		const paths = reads.calls
+			.map(([place]) => place)
+			.filter((place) => !/\.(?:length|Symbol\(Symbol\.iterator\))$/.test(place))
+		expect(paths).toContain('qualification.findings.0.message.1.field.0')
+		expect(paths).toContain('rating.lines.0.worksheet.groups.0.factors.0.value')
+		expect(paths).toContain('authority.rules.0.checks.0.check.operator')
+		expect(paths.filter((place, index) => paths.indexOf(place) !== index)).toEqual([])
+		program.destroy()
+		for (const part of [qualifier, rater, engine]) part.destroy()
+	})
+
+	it('a batch fails closed on a gate its engine meets and its definition does not hold', () => {
+		const definition = buildAggregateGateProgram(100)
+		const gates = definition.aggregate?.gates
+		if (gates === undefined) throw new Error('The aggregate-gate program declares gates')
+		const qualifier = createFixedQualifier(eligible)
+		const rater = createFixedRater(buildRatingResult({ lines: [rated] }))
+		const answer = buildLogicalAnswer(gates)
+		const engine = createFixedEngine({
+			...answer,
+			rules: [...answer.rules, { ...never, id: 'ghost', state: 'met' }],
+		})
+		const program = createProgram(definition, { qualifier, rater, engine, validate: false })
+		const result = program.execute([{ id: 'a', amount: 1 }])
+		expect(result.subjects.map((entry) => entry.success)).toEqual([true])
+		expect(result.success).toBe(false)
+		expect(result.refusals).toEqual([{ cause: 'malformed', path: ['aggregate'], rule: 'ghost' }])
+		expect(result.determinations).toEqual([])
+		program.destroy()
+		for (const part of [qualifier, rater, engine]) part.destroy()
+	})
+
+	it("a batch lists its subjects' refusals in order, then its gates'", () => {
+		const program = createProgram(
+			buildProgramDefinition('both', 'Both', buildCountProgram(true).qualification, undefined, {
+				authority: buildBrokenLogicalDefinition('authority'),
+			}),
+			{ validate: false },
+		)
+		const result = program.execute([{ id: 'a' }, { id: 'b' }])
+		const each = [
+			{
+				cause: 'unread',
+				path: ['qualification', 'gates'],
+				rule: 'big',
+				field: ['aggregate', 'count'],
+				operator: 'above',
+			},
+			{ cause: 'definition', path: ['authority'], rule: 'authority-rule' },
+		]
+		expect(result.subjects.map((entry) => entry.refusals)).toEqual([each, each])
+		expect(result.refusals).toEqual([...each, ...each])
+		program.destroy()
 	})
 
 	it('a borrowed engine refusing a pass or a line reaches the caller as DEFINITION', () => {
@@ -1807,7 +2170,65 @@ describe('Program — published contracts', () => {
 		program.destroy()
 	})
 
-	it('a result with limits, premises, and a disposition crosses', () => {
+	it("each refusal's, slot's, and check's actual crosses on its own budget", () => {
+		const wide = Array.from({ length: PROJECTION_NODE_LIMIT + 1 }, () => ({}))
+		const answer = buildLogicalAnswer(conditionalAuthority, {
+			conclusion: 'met',
+			success: false,
+			rules: [
+				{
+					id: 'manual',
+					state: 'met',
+					premises: ['met'],
+					checks: [{ check: createCheck('x', 'equals', wide), state: 'met', actual: wide }],
+				},
+			],
+			refusals: [
+				{ cause: 'value', actual: wide },
+				{ cause: 'value', actual: 1n },
+			],
+		})
+		const qualifier = createFixedQualifier(buildQualificationAnswer(standardQualification))
+		const engine = createFixedEngine(answer)
+		const program = createProgram(
+			buildProgramDefinition('wide', 'Wide', standardProgramDefinition.qualification, undefined, {
+				notices: [buildNotice('wide', '{{wide}}')],
+				authority: conditionalAuthority,
+				aggregate: buildAggregateDefinition([], { gates: conditionalAuthority }),
+			}),
+			{ qualifier, engine, validate: false },
+		)
+		const capped = [...Array.from({ length: PROJECTION_NODE_LIMIT - 1 }, () => ({})), null, null]
+		const check = {
+			check: { field: 'x', operator: 'equals', value: capped },
+			state: 'met',
+			actual: capped,
+		}
+		const single = projectProgramResult(program.execute({ wide }))
+		if (!isRecord(single)) throw new Error('Expected a record')
+		expect(single.determinations).toMatchObject([
+			{ id: 'wide', message: [{ field: ['wide'], actual: capped }] },
+			{ id: 'manual', checks: [check] },
+		])
+		expect(single.refusals).toEqual([
+			{ cause: 'value', path: ['authority'], actual: capped },
+			{ cause: 'value', path: ['authority'] },
+		])
+		const batch = projectAggregateResult(program.execute([]))
+		if (!isRecord(batch)) throw new Error('Expected a record')
+		expect(batch.determinations).toMatchObject([{ id: 'manual', checks: [check] }])
+		expect(batch.refusals).toEqual([
+			{ cause: 'value', path: ['aggregate'], actual: capped },
+			{ cause: 'value', path: ['aggregate'] },
+		])
+		expect(programResultContract.audit(single)).toEqual([])
+		expect(aggregateResultContract.audit(batch)).toEqual([])
+		program.destroy()
+		engine.destroy()
+		qualifier.destroy()
+	})
+
+	it('a result with limits, checks, and a disposition crosses', () => {
 		const program = createProgram(
 			buildProgramDefinition(
 				'authority-conditional',

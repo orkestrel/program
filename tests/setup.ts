@@ -1,9 +1,12 @@
+import type { RecorderInterface } from '@orkestrel/test'
 import type {
 	LineDefinition,
+	LineResult,
 	RatingDefinition,
 	RatingResult,
 	RaterInterface,
 	RaterOptions,
+	Worksheet,
 } from '@orkestrel/rater'
 import type {
 	QualificationDefinition,
@@ -12,29 +15,49 @@ import type {
 } from '@orkestrel/qualifier'
 import type {
 	Definition,
+	Factor,
 	LogicalDefinition,
 	LogicalResult,
 	ReasonInterface,
 	ReasonOptions,
+	ReasonRefusal,
+	ReasonRefusalCause,
 	ReasonResult,
 	ReasonValidationResult,
 	ReasonerInterface,
 	Reasoning,
+	Rule,
 	Subject,
 } from '@orkestrel/reason'
 import type {
+	AggregateResult,
+	Determination,
 	ProgramDefinition,
 	ProgramEventMap,
 	ProgramInterface,
+	ProgramOptions,
 	ProgramResult,
 	Status,
 } from '@src/core'
-import { createContract, isArray } from '@orkestrel/contract'
 import {
+	booleanShape,
+	createContract,
+	isArray,
+	isObject,
+	isRecord,
+	isString,
+	numberShape,
+	objectShape,
+	optionalShape,
+	stringShape,
+} from '@orkestrel/contract'
+import {
+	AGGREGATE_KEY,
 	aggregateResultContract,
 	createProgram,
 	createProgramDefinitionContract,
 	determinationShape,
+	DISPOSITIONS,
 	isAggregateResult,
 	isDetermination,
 	isNotice,
@@ -43,31 +66,51 @@ import {
 	isProgramSums,
 	isTally,
 	noticeShape,
+	OUTCOME_KEY,
+	PROGRAM_EFFECTS,
+	PROGRAM_PARTS,
 	programResultContract,
 	programSumsShape,
 	projectAggregateResult,
+	projectDetermination,
 	projectProgramResult,
+	STATUSES,
 	tallyShape,
 } from '@src/core'
-import { createQualificationDefinition, createQualifier, createRuling } from '@orkestrel/qualifier'
+import {
+	createQualificationDefinition,
+	createQualifier,
+	createRuling,
+	ELIGIBILITIES,
+	QUALIFICATION_EFFECTS,
+} from '@orkestrel/qualifier'
 import {
 	buildLineDefinition,
 	buildRatingDefinition,
 	createRater,
 	isRatingDefinition,
+	WORKSHEET_STAGES,
 } from '@orkestrel/rater'
 import {
+	CHECK_STATES,
 	createAtom,
+	createCheck,
+	createCompound,
 	createFactorGroup,
 	createFieldFactor,
 	createLogicalDefinition,
 	createLogicalReasoner,
+	createLookupFactor,
 	createQuantitativeDefinition,
 	createQuantitativeReasoner,
 	createReason,
 	createRule,
 	createStaticFactor,
+	createTransform,
+	projectValue,
+	REASON_REFUSAL_CAUSES,
 } from '@orkestrel/reason'
+import { createRecorder } from '@orkestrel/test'
 import { buildAggregateDefinition, buildNotice, buildProgramDefinition } from '@src/core'
 
 class FixedReason implements ReasonInterface {
@@ -223,8 +266,8 @@ class QualificationResultClass implements QualificationResult {
 		return this.#result.trace
 	}
 
-	get errors() {
-		return this.#result.errors
+	get refusals() {
+		return this.#result.refusals
 	}
 
 	get faults() {
@@ -277,7 +320,7 @@ class MalformedQualificationResult implements QualificationResult {
 		return []
 	}
 
-	get errors(): readonly string[] {
+	get refusals(): QualificationResult['refusals'] {
 		return []
 	}
 
@@ -303,7 +346,7 @@ class MalformedRatingResult implements RatingResult {
 		return true
 	}
 
-	get errors(): readonly string[] {
+	get refusals(): RatingResult['refusals'] {
 		return []
 	}
 
@@ -357,7 +400,7 @@ class MalformedLogicalResult implements LogicalResult {
 		return []
 	}
 
-	get errors(): readonly string[] {
+	get refusals(): LogicalResult['refusals'] {
 		return []
 	}
 }
@@ -405,8 +448,8 @@ class ResultClass {
 		return Reflect.get(this.#record, 'message')
 	}
 
-	get premises(): unknown {
-		return Reflect.get(this.#record, 'premises')
+	get checks(): unknown {
+		return Reflect.get(this.#record, 'checks')
 	}
 
 	get eligibility(): unknown {
@@ -465,8 +508,8 @@ class ResultClass {
 		return Reflect.get(this.#record, 'trace')
 	}
 
-	get errors(): unknown {
-		return Reflect.get(this.#record, 'errors')
+	get refusals(): unknown {
+		return Reflect.get(this.#record, 'refusals')
 	}
 
 	get faults(): unknown {
@@ -657,7 +700,161 @@ export function buildQualificationResult(
 		derivations: [],
 		success: true,
 		trace: [],
-		errors: [],
+		refusals: [],
+		faults: [],
+		repairs: [],
+		defaulted: [],
+		...overrides,
+	}
+}
+
+/** Builds a settled, successful rating of no line, with the members a case gives. */
+export function buildRatingResult(overrides: Partial<RatingResult> = {}): RatingResult {
+	return {
+		lines: [],
+		success: true,
+		refusals: [],
+		faults: [],
+		repairs: [],
+		defaulted: [],
+		...overrides,
+	}
+}
+
+/** Builds one rated line whose worksheet settled at 1, with the worksheet members a case gives. */
+export function buildRatedLine(id: string, overrides: Partial<Worksheet> = {}): LineResult {
+	return {
+		id,
+		name: id,
+		worksheet: {
+			id,
+			name: id,
+			aggregation: 'sum',
+			value: 1,
+			groups: [],
+			steps: [],
+			trace: [],
+			refusals: [],
+			success: true,
+			faults: [],
+			repairs: [],
+			defaulted: [],
+			...overrides,
+		},
+	}
+}
+
+/** Builds a settled, eligible answer to a qualification, each ruling unmet, with the members a case gives. */
+export function buildQualificationAnswer(
+	definition: QualificationDefinition,
+	overrides: Partial<QualificationResult> = {},
+): QualificationResult {
+	const { id, name, passes, rulings } = definition
+	return buildQualificationResult({
+		id,
+		name,
+		eligibility: 'eligible',
+		findings: (rulings ?? []).map((ruling) => ({
+			id: ruling.id,
+			pass: ruling.pass,
+			rule: ruling.rule,
+			effect: ruling.effect,
+			state: 'unmet',
+			checks: [],
+		})),
+		derivations: passes
+			.filter((pass) => pass.reasoning === 'quantitative')
+			.map((pass) => ({
+				id: pass.id,
+				value: 1,
+				success: true,
+				trace: [],
+				refusals: [],
+				faults: [],
+			})),
+		...overrides,
+	})
+}
+
+/** Builds a settled answer to one line, each group and factor applied at 1, with the worksheet members a case gives. */
+export function buildLineAnswer(
+	line: LineDefinition,
+	overrides: Partial<Worksheet> = {},
+): LineResult {
+	const { worksheet } = buildRatedLine(line.id, {
+		groups: line.rate.groups.map((group) => ({
+			id: group.id,
+			name: group.name,
+			applied: true,
+			value: 1,
+			factors: group.factors.map((factor) => ({
+				id: factor.id,
+				applied: true,
+				value: 1,
+				fallback: false,
+				checks: [],
+			})),
+		})),
+		...overrides,
+	})
+	return { id: line.id, name: line.name, amount: 1, worksheet }
+}
+
+/**
+ * Creates a view of an answer whose member reads one value the first time and another after, as an
+ * untrusted part's can.
+ */
+export function createShiftingAnswer<T extends object>(
+	answer: T,
+	member: keyof T,
+	later: unknown,
+): T {
+	const reads = createRecorder<readonly []>()
+	return new Proxy(answer, {
+		get(target, key) {
+			if (key !== member) return Reflect.get(target, key)
+			reads.handler()
+			return reads.count === 1 ? Reflect.get(target, key) : later
+		},
+	})
+}
+
+/** Creates a view of an answer that records the path of each read of it, at every depth. */
+export function createCountedAnswer<T extends object>(
+	answer: T,
+	reads: RecorderInterface<readonly [path: string]>,
+	path = '',
+): T {
+	return new Proxy(answer, {
+		get(target, key) {
+			const value: unknown = Reflect.get(target, key)
+			const place = `${path}.${String(key)}`
+			reads.handler(place)
+			return isObject(value) && Object.hasOwn(target, key)
+				? createCountedAnswer(value, reads, place)
+				: value
+		},
+	})
+}
+
+/** Builds a settled logical answer whose rules are unmet, with the members a case gives. */
+export function buildLogicalAnswer(
+	definition: LogicalDefinition,
+	overrides: Partial<LogicalResult> = {},
+): LogicalResult {
+	return {
+		reasoning: 'logical',
+		conclusion: 'unmet',
+		rules: definition.rules.map((rule) => ({
+			id: rule.id,
+			state: 'unmet',
+			premises: rule.premises.map(() => 'unmet'),
+			checks: [],
+		})),
+		count: 0,
+		success: true,
+		trace: [],
+		refusals: [],
 		faults: [],
 		repairs: [],
 		defaulted: [],
@@ -1097,8 +1294,8 @@ export function createQuantOnlyEngine(options?: ReasonOptions): ReasonInterface 
  * @remarks
  * A premise-less rule never applies but is a genuine, non-throwing
  * `LogicalReasoner` execution failure — `reason()` returns
- * `success: false` with a `"has no premises — skipped"` error entry. Used to
- * exercise gate/authority error propagation without a technical (thrown)
+ * `success: false` with a `definition` refusal naming the rule. Used to
+ * exercise gate/authority refusal propagation without a technical (thrown)
  * failure.
  */
 export function buildBrokenLogicalDefinition(id: string): LogicalDefinition {
@@ -1142,7 +1339,7 @@ export const unreadLogicalResult: LogicalResult = {
 	count: 0,
 	success: false,
 	trace: [],
-	errors: [],
+	refusals: [],
 	faults: [],
 	repairs: [],
 	defaulted: [],
@@ -1307,7 +1504,7 @@ export function checkAmount(definition: LogicalDefinition, amount: number): bool
 	return concludeCase({ aggregate: { sums: { amount } } }, definition).conclusion === 'met'
 }
 
-/** Collects the `{{token}}` names one notice message interpolates. */
+/** Collects the `{{token}}` names one notice message reads. */
 export function collectTokens(message: string): readonly string[] {
 	return [...message.matchAll(/\{\{(\w+)\}\}/g)].map((match) => match[1] ?? '')
 }
@@ -1339,6 +1536,17 @@ export function collectCorpusDefinitions(): readonly ProgramDefinition[] {
 		buildEligibilityOnlyNoticeMissingScopeDefinition(),
 	]
 }
+
+/** Holds a limit whose slot and check read values with no JSON form. */
+export const DETERMINATION: Determination = Object.freeze({
+	id: 'limit',
+	effect: 'limit',
+	state: 'met',
+	message: Object.freeze(['Total ', { field: ['outcome', 'total'], actual: Number.NaN }]),
+	checks: Object.freeze([
+		{ check: createCheck(['outcome', 'total'], 'above', 1n), state: 'met', actual: undefined },
+	] as const),
+})
 
 /** Builds the standing shape/guard table from real program outcomes. */
 export function buildProgramContractCases() {
@@ -1387,9 +1595,9 @@ export function buildProgramContractCases() {
 					name: 'determination',
 					wire: createContract(determinationShape),
 					guard: isDetermination,
-					positive: { id: 'notice', effect: 'notice', state: 'met', premises: [] },
+					positive: DETERMINATION,
 					negative: {},
-					project: () => ({ id: 'notice', effect: 'notice', state: 'met', premises: [] }),
+					project: () => projectValue(projectDetermination(DETERMINATION)),
 				},
 				{
 					direction: 'producer implies wire after projection',
@@ -1423,6 +1631,594 @@ export function buildProgramDepth(depth: number, levels: boolean): Record<string
 		...(levels ? { level: 200 - depth } : {}),
 		...(depth === 1 ? {} : { nested: buildProgramDepth(depth - 1, levels) }),
 	}
+}
+
+/** Represents one program run beside what it read. */
+export interface OwnedProgramRun {
+	readonly definition: ProgramDefinition
+	readonly subject: Subject | readonly Subject[]
+	readonly result: ProgramResult | AggregateResult
+	/** Holds the message of the error the run was made to throw. */
+	readonly thrown?: string
+}
+
+/**
+ * Requires a result's `success`, and each of its parts', to be false exactly when it refuses or
+ * faults, so every result a run gives proves it.
+ *
+ * @param result - The result
+ * @returns The same result
+ */
+export function requireVerdict<T extends ProgramResult | AggregateResult>(result: T): T {
+	const singles: readonly ProgramResult[] = 'subjects' in result ? result.subjects : [result]
+	const parts = [
+		result,
+		...singles.flatMap(({ qualification, rating, ...single }) => [
+			single,
+			qualification,
+			...qualification.derivations,
+			...(rating === undefined ? [] : [rating, ...rating.lines.map((line) => line.worksheet)]),
+		]),
+	]
+	const held = parts.find(
+		({ faults, refusals, success }) => success !== (refusals.length === 0 && faults.length === 0),
+	)
+	if (held === undefined) return result
+	throw new Error(
+		`success is ${String(held.success)} beside ${held.refusals.length} refusals and ${held.faults.length} faults`,
+	)
+}
+
+/** Executes one subject, or a batch, with no validation, the engine's own included, and keeps what the run read. */
+export function runProgram(
+	subject: Subject | readonly Subject[],
+	definition: ProgramDefinition,
+	options: ProgramOptions = {},
+	thrown?: string,
+): OwnedProgramRun {
+	const program = createProgram(definition, { validate: false, ...options })
+	const result = requireVerdict(
+		isSubjectArray(subject) ? program.execute(subject) : program.execute(subject),
+	)
+	program.destroy()
+	return { definition, subject, result, ...(thrown === undefined ? {} : { thrown }) }
+}
+
+/** Builds an eligibility-only program over an authority of the given rules. */
+export function buildRuledProgram(rules: readonly Rule[], depth = 10): ProgramDefinition {
+	return buildProgramDefinition('ruled', 'Ruled program', zeroPassQualification, undefined, {
+		authority: createLogicalDefinition('authority', 'Authority', rules, { depth }),
+	})
+}
+
+/** Builds a program that rates one line of one group of the given factors. */
+export function buildFactorProgram(factors: readonly Factor[]): ProgramDefinition {
+	const rate = createQuantitativeDefinition('rate', 'Rate', [
+		createFactorGroup('drivers', 'sum', factors),
+	])
+	return buildProgramDefinition(
+		'factored',
+		'Factored program',
+		zeroPassQualification,
+		buildRatingDefinition('rating', 'Rating', [buildLineDefinition('line', 'Line', rate)]),
+	)
+}
+
+/** Builds a rule concluding `adult` from the outcome's eligibility, and one that reads `adult`. */
+export function buildAdultRules(operator: 'above' | 'equals', value: unknown): readonly Rule[] {
+	return [
+		createRule(
+			'adult',
+			[createAtom([OUTCOME_KEY, 'eligibility'], 'equals', 'eligible')],
+			createAtom('adult', 'equals', true),
+		),
+		createRule('ok', [createAtom('adult', operator, value)], createAtom('ok', 'equals', true)),
+	]
+}
+
+/** Builds a program whose authority reads a total that only a rated outcome holds. */
+export function buildTotalProgram(): ProgramDefinition {
+	return buildRuledProgram([
+		createRule(
+			'high',
+			[createAtom([OUTCOME_KEY, 'total'], 'above', 100)],
+			createAtom('reviewed', 'equals', true),
+			{ description: 'Total {{outcome.total}} is high' },
+		),
+	])
+}
+
+/** Builds a program whose one pass reads the batch count, with a ruling when asked. */
+export function buildCountProgram(ruled: boolean): ProgramDefinition {
+	return buildProgramDefinition(
+		'counted',
+		'Counted program',
+		createQualificationDefinition(
+			'counted-qualification',
+			'Counted qualification',
+			[
+				createLogicalDefinition('gates', 'Gates', [
+					createRule(
+						'big',
+						[createAtom([AGGREGATE_KEY, 'count'], 'above', 0)],
+						createAtom('big', 'equals', true),
+					),
+				]),
+			],
+			ruled ? { rulings: [createRuling('big', 'gates', 'big', 'referral')] } : {},
+		),
+	)
+}
+
+/** Builds a program whose one gate reads the given aggregate field. */
+export function buildGateProgram(field: readonly string[]): ProgramDefinition {
+	return buildProgramDefinition('gated', 'Gated program', zeroPassQualification, undefined, {
+		aggregate: buildAggregateDefinition(['amount'], {
+			partition: 'location',
+			gates: createLogicalDefinition('batch-gates', 'Batch gates', [
+				createRule('over', [createAtom(field, 'above', 5)], createAtom('over', 'equals', true), {
+					description: 'Sum {{ aggregate.sums.amount }} over',
+				}),
+			]),
+		}),
+	})
+}
+
+/** Runs one authority through an engine that answers it with the given members. */
+export function runAuthorityAnswer(
+	overrides: Partial<LogicalResult>,
+	definition: ProgramDefinition = buildTotalProgram(),
+): OwnedProgramRun {
+	const { authority, qualification } = definition
+	if (authority === undefined) throw new Error('The program must declare an authority')
+	return runProgram({ id: 'risk' }, definition, {
+		qualifier: createFixedQualifier(buildQualificationAnswer(qualification)),
+		engine: createFixedEngine(buildLogicalAnswer(authority, overrides)),
+	})
+}
+
+/** Runs one authority through an engine that answers it with one refusal and no more. */
+export function runForeignRefusal(cause: ReasonRefusalCause): OwnedProgramRun {
+	const refusal: ReasonRefusal = {
+		cause,
+		rule: 'high',
+		field: [OUTCOME_KEY, 'total'],
+		operator: 'above',
+		actual: 100,
+	}
+	return runAuthorityAnswer({ success: false, rules: [], refusals: [refusal] })
+}
+
+/** Holds a run no part refuses, with slots, limits, repairs, defaults, scopes, and groups among them. */
+export const PASSED_PROGRAMS: ReadonlyArray<() => OwnedProgramRun> = Object.freeze([
+	() => runProgram(eligibleSubject, noticeProgramDefinition),
+	() => runProgram(frameSubject, scopedProgramDefinition),
+	() => runProgram(coastalReferralSubject, scopedReferralProgramDefinition),
+	() =>
+		runProgram(
+			conditionalSubject,
+			buildProgramDefinition(
+				'conditional-authority',
+				'Conditional authority',
+				conditionalProgramDefinition.qualification,
+				conditionalProgramDefinition.rating,
+				{ authority: conditionalAuthority },
+			),
+		),
+	() =>
+		runProgram(
+			{ id: 'risk', licensed: 'true' },
+			buildProgramDefinition('total', 'Total', zeroPassQualification, standardRating, {
+				authority: createLogicalDefinition('authority', 'Authority', [
+					createRule(
+						'high',
+						[createAtom([OUTCOME_KEY, 'total'], 'from', 100)],
+						createAtom('reviewed', 'equals', true),
+						{ description: '{{outcome.total}} is {{ outcome.status }}{{outcome.gone}}' },
+					),
+				]),
+				notices: [buildNotice('note', 'Note: {{note}} for {{id}}', { scope: 'base' })],
+				shape: objectShape({
+					id: stringShape(),
+					licensed: booleanShape(),
+					note: optionalShape(stringShape(), { default: 'none' }),
+				}),
+			}),
+		),
+	() => runProgram(batchSubjects, buildGateProgram([AGGREGATE_KEY, 'sums', 'amount'])),
+])
+
+/** Holds a run that reads an input it cannot: at the door, in a pass, and in a line, single and batch. */
+export const FAULTED_PROGRAMS: ReadonlyArray<() => OwnedProgramRun> = Object.freeze([
+	() =>
+		runProgram(
+			{ id: 'risk' },
+			buildProgramDefinition('shaped', 'Shaped', zeroPassQualification, undefined, {
+				shape: objectShape({ id: stringShape(), licensed: booleanShape() }),
+			}),
+		),
+	() => runProgram({ id: 'risk' }, standardProgramDefinition),
+	() => runProgram({ id: 'risk' }, buildFactorProgram([createFieldFactor('seats', 'seats')])),
+	() => runProgram([{ id: 'risk' }, eligibleSubject], standardProgramDefinition),
+])
+
+/** Holds each run that reads the run's own projection and finds nothing, beside its refusals. */
+export const UNREAD_PROGRAMS: ReadonlyArray<{
+	readonly name: string
+	readonly run: () => OwnedProgramRun
+	readonly refusals: readonly ReasonRefusal[]
+}> = Object.freeze([
+	{
+		name: 'an authority that reads an absent total',
+		run: () => runProgram({ id: 'risk' }, buildTotalProgram()),
+		refusals: [
+			{
+				cause: 'unread',
+				path: ['authority'],
+				rule: 'high',
+				field: [OUTCOME_KEY, 'total'],
+				operator: 'above',
+			},
+		],
+	},
+	{
+		name: 'an authority that reads a total it cannot compare',
+		run: () =>
+			runProgram(
+				{ id: 'risk' },
+				buildRuledProgram([
+					createRule(
+						'high',
+						[createAtom([OUTCOME_KEY, 'eligibility'], 'above', 100)],
+						createAtom('reviewed', 'equals', true),
+					),
+				]),
+			),
+		refusals: [
+			{
+				cause: 'unread',
+				path: ['authority'],
+				rule: 'high',
+				field: [OUTCOME_KEY, 'eligibility'],
+				operator: 'above',
+				actual: 'eligible',
+			},
+		],
+	},
+	{
+		name: 'an authority whose own shape refuses its projection',
+		run: () =>
+			runProgram(
+				{ id: 'risk' },
+				buildProgramDefinition('door', 'Door', zeroPassQualification, undefined, {
+					authority: createLogicalDefinition(
+						'authority',
+						'Authority',
+						[
+							createRule(
+								'high',
+								[createAtom([OUTCOME_KEY, 'id'], 'equals', 'door')],
+								createAtom('reviewed', 'equals', true),
+							),
+						],
+						{
+							shape: objectShape({
+								[OUTCOME_KEY]: objectShape({
+									id: stringShape(),
+									eligibility: stringShape(),
+									status: stringShape(),
+									rated: booleanShape(),
+									total: numberShape(),
+									scopes: objectShape({}),
+								}),
+							}),
+						},
+					),
+				}),
+			),
+		refusals: [{ cause: 'unread', path: ['authority'], field: [OUTCOME_KEY, 'total'] }],
+	},
+	{
+		name: 'a ruled pass that reads the batch in a single run',
+		run: () => runProgram({ id: 'risk' }, buildCountProgram(true)),
+		refusals: [
+			{
+				cause: 'unread',
+				path: ['qualification', 'gates'],
+				rule: 'big',
+				field: [AGGREGATE_KEY, 'count'],
+				operator: 'above',
+			},
+		],
+	},
+	{
+		name: 'a pass with no ruling that reads the batch in a single run',
+		run: () => runProgram({ id: 'risk' }, buildCountProgram(false)),
+		refusals: [{ cause: 'unread', path: ['qualification'], field: [AGGREGATE_KEY, 'count'] }],
+	},
+	{
+		name: 'a deriving pass that reads the batch in a single run',
+		run: () =>
+			runProgram(
+				{ id: 'risk' },
+				buildProgramDefinition(
+					'derived',
+					'Derived',
+					createQualificationDefinition('derived-qualification', 'Derived qualification', [
+						createQuantitativeDefinition('size', 'Size', [
+							createFactorGroup('g', 'sum', [createFieldFactor('count', [AGGREGATE_KEY, 'count'])]),
+						]),
+					]),
+				),
+			),
+		refusals: [
+			{ cause: 'unread', path: ['qualification', 'size'], field: [AGGREGATE_KEY, 'count'] },
+		],
+	},
+	{
+		name: 'a factor whose source reads the batch',
+		run: () =>
+			runProgram(
+				{ id: 'risk' },
+				buildFactorProgram([createFieldFactor('size', [AGGREGATE_KEY, 'count'])]),
+			),
+		refusals: [
+			{
+				cause: 'unread',
+				path: ['rating', 'line'],
+				group: 'drivers',
+				factor: 'size',
+				field: [AGGREGATE_KEY, 'count'],
+			},
+		],
+	},
+	{
+		name: 'a factor whose check reads the batch',
+		run: () =>
+			runProgram(
+				{ id: 'risk' },
+				buildFactorProgram([
+					createStaticFactor('flat', 1, {
+						checks: [createCheck([AGGREGATE_KEY, 'count'], 'above', 1)],
+					}),
+				]),
+			),
+		refusals: [
+			{
+				cause: 'unread',
+				path: ['rating', 'line'],
+				group: 'drivers',
+				factor: 'flat',
+				field: [AGGREGATE_KEY, 'count'],
+				operator: 'above',
+			},
+		],
+	},
+	{
+		name: 'a gate that cannot read the batch record',
+		run: () => runProgram(batchSubjects, buildGateProgram([AGGREGATE_KEY, 'sums', 'premium'])),
+		refusals: [
+			{
+				cause: 'unread',
+				path: ['aggregate'],
+				rule: 'over',
+				field: [AGGREGATE_KEY, 'sums', 'premium'],
+				operator: 'above',
+			},
+		],
+	},
+])
+
+/** Holds a run that refuses for each cause, through a real engine wherever one can give it. */
+export const REFUSED_PROGRAMS: Readonly<Record<ReasonRefusalCause, () => OwnedProgramRun>> =
+	Object.freeze({
+		definition: () => runProgram({ id: 'risk' }, brokenAuthorityProgramDefinition),
+		required: () =>
+			runProgram(
+				{ age: 10 },
+				buildFactorProgram([
+					createStaticFactor('flat', 1, {
+						required: true,
+						checks: [createCheck('age', 'from', 18)],
+					}),
+				]),
+			),
+		source: () =>
+			runProgram(
+				{ state: 'NY' },
+				buildFactorProgram([createLookupFactor('state', 'state', { CA: 5 })]),
+			),
+		value: () =>
+			runProgram(
+				{},
+				buildFactorProgram([
+					createStaticFactor('flat', 1, { transforms: [createTransform('divide', 0)] }),
+				]),
+			),
+		// A definition naming an unknown operator reaches the caller as `DEFINITION`.
+		operator: () => runForeignRefusal('operator'),
+		supplied: () =>
+			runProgram(
+				{ licensed: false, blocked: true },
+				buildProgramDefinition('supplied', 'Supplied', standardQualification),
+			),
+		conflict: () =>
+			runProgram(
+				{ id: 'risk' },
+				buildRuledProgram([
+					createRule(
+						'low',
+						[createAtom([OUTCOME_KEY, 'rated'], 'equals', false)],
+						createAtom('tier', 'equals', 'a'),
+					),
+					createRule(
+						'top',
+						[createAtom([OUTCOME_KEY, 'rated'], 'equals', false)],
+						createAtom('tier', 'equals', 'b'),
+					),
+				]),
+			),
+		order: () =>
+			runProgram(
+				{ id: 'risk' },
+				buildRuledProgram([
+					createRule(
+						'self',
+						[createCompound('not', [createAtom('a', 'equals', true)])],
+						createAtom('a', 'equals', true),
+					),
+				]),
+			),
+		comparison: () => runProgram({ id: 'risk' }, buildRuledProgram(buildAdultRules('above', 5))),
+		depth: () => runProgram({ id: 'risk' }, buildRuledProgram(buildAdultRules('equals', true), 1)),
+		// A symbolic reasoner's, which no part reaches.
+		unsolved: () => runForeignRefusal('unsolved'),
+		thrown: () =>
+			runProgram(
+				{ id: 'risk' },
+				buildRuledProgram(buildAdultRules('equals', true)),
+				{
+					engine: createReason({
+						bail: false,
+						reasoners: [
+							createLogicalReasoner({
+								evaluator: {
+									id: 'throwing',
+									evaluate: () => {
+										throw new Error('evaluator read failed')
+									},
+									batch: () => [],
+								},
+							}),
+						],
+					}),
+				},
+				'evaluator read failed',
+			),
+		malformed: () =>
+			runAuthorityAnswer({
+				rules: [
+					{ id: 'high', state: 'unmet', premises: ['unmet'], checks: [] },
+					{ id: 'reviewed', state: 'met', premises: ['met'], checks: [] },
+				],
+			}),
+		unread: () => runProgram({ id: 'risk' }, buildTotalProgram()),
+		silent: () => runAuthorityAnswer({ success: false, conclusion: 'unread', rules: [] }),
+	})
+
+/** Collects every string a value holds, the keys of its records included when asked. */
+export function collectTexts(
+	value: unknown,
+	keyed: boolean,
+	omitted: readonly string[] = [],
+): readonly string[] {
+	if (isString(value)) return [value]
+	if (isArray<unknown>(value)) {
+		return value.flatMap((entry) => collectTexts(entry, keyed, omitted))
+	}
+	if (!isRecord(value)) return []
+	return Object.entries(value).flatMap(([key, entry]) =>
+		omitted.includes(key) ? [] : [...(keyed ? [key] : []), ...collectTexts(entry, keyed, omitted)],
+	)
+}
+
+/** Collects every message text a program authors, each token trimmed. */
+export function collectTemplates(definition: ProgramDefinition): readonly string[] {
+	const { qualification, notices, authority, aggregate } = definition
+	return [
+		...(qualification.rulings ?? []).map((ruling) => ruling.message),
+		...(notices ?? []).map((notice) => notice.message),
+		...[authority, aggregate?.gates].flatMap((logical) =>
+			(logical?.rules ?? []).map((rule) => rule.description),
+		),
+	].flatMap((text) =>
+		text === undefined
+			? []
+			: [text.replace(/\{\{([^{}]+)\}\}/g, (_token, path: string) => `{{${path.trim()}}}`)],
+	)
+}
+
+/** Collects every refusal a result holds, its parts' own included. */
+export function collectResultRefusals(
+	result: ProgramResult | AggregateResult,
+): readonly ReasonRefusal[] {
+	if ('subjects' in result) {
+		return [
+			...result.refusals,
+			...result.subjects.flatMap((subject) => collectResultRefusals(subject)),
+		]
+	}
+	const { qualification, rating } = result
+	return [
+		...result.refusals,
+		...qualification.refusals,
+		...qualification.derivations.flatMap((derivation) => derivation.refusals),
+		...(rating?.refusals ?? []),
+		...(rating?.lines ?? []).flatMap((line) => line.worksheet.refusals),
+	]
+}
+
+/**
+ * Scans a program run for a text nothing it read holds.
+ *
+ * @remarks
+ * `trace`, `faults`, and `repairs` are left out, because the first is narration and the others are
+ * `contract`'s own entries. A message must rebuild an authored text. Any other text must sit in the
+ * definition, the subject, a message token's path, a closed vocabulary, the projection's own keys,
+ * or the message of the error the run was made to throw.
+ *
+ * @param run - The run
+ * @returns The texts nothing holds
+ */
+export function scanOwnedTexts(run: OwnedProgramRun): readonly string[] {
+	const { definition, result } = run
+	const templates = collectTemplates(definition)
+	const held = new Set([
+		...collectTexts(definition, true),
+		...collectTexts(run.subject, true),
+		...templates.flatMap((text) =>
+			[...text.matchAll(/\{\{([^{}]+)\}\}/g)].flatMap((match) => (match[1] ?? '').split('.')),
+		),
+		...ELIGIBILITIES,
+		...QUALIFICATION_EFFECTS,
+		...CHECK_STATES,
+		...REASON_REFUSAL_CAUSES,
+		...WORKSHEET_STAGES,
+		...PROGRAM_PARTS,
+		...PROGRAM_EFFECTS,
+		...STATUSES,
+		...DISPOSITIONS,
+		AGGREGATE_KEY,
+		OUTCOME_KEY,
+		...(run.thrown === undefined ? [] : [run.thrown]),
+	])
+	const singles = 'subjects' in result ? result.subjects : [result]
+	const messages = [
+		...result.determinations,
+		...singles.flatMap((single) => [...single.determinations, ...single.qualification.findings]),
+	].flatMap(({ message }) => (message === undefined ? [] : [message]))
+	const rebuilt = messages.map((message) =>
+		message
+			.map((part) => (isString(part) ? part : `{{${collectTexts(part.field, false).join('.')}}}`))
+			.join(''),
+	)
+	const texts = [
+		...collectTexts(result, false, ['trace', 'faults', 'repairs', 'message']),
+		// A refusal's `message` is text, and a determination's is its parts.
+		...collectTexts(
+			collectResultRefusals(result).map((refusal) => refusal.message),
+			false,
+		),
+		...collectTexts(
+			messages.flatMap((message) => message.filter((part) => !isString(part))),
+			false,
+		),
+		...singles.flatMap((single) => Object.keys(single.qualification.scopes)),
+	]
+	return [
+		...rebuilt.filter((text) => !templates.includes(text)),
+		...texts.filter((text) => !held.has(text)),
+	]
 }
 
 /** Tracks the position of an event assertion within one program execution. */

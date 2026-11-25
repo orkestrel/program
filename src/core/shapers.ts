@@ -12,15 +12,22 @@ import {
 	recordShape,
 	shapeShape,
 	stringShape,
+	unionShape,
 } from '@orkestrel/contract'
 import {
 	createQualificationDefinitionShape,
 	ELIGIBILITIES,
-	premiseShape,
+	messageSlotShape,
 	qualificationResultShape,
 } from '@orkestrel/qualifier'
 import { ratingDefinitionShape, ratingResultShape } from '@orkestrel/rater'
-import { CHECK_STATES, createLogicalDefinitionShape, fieldPathShape } from '@orkestrel/reason'
+import {
+	CHECK_STATES,
+	checkResultShape,
+	createLogicalDefinitionShape,
+	fieldPathShape,
+	reasonRefusalShape,
+} from '@orkestrel/reason'
 import { DISPOSITIONS, PROGRAM_EFFECTS, STATUSES } from './constants.js'
 
 // A program definition and result as shapes, so they reach an LLM, a tool, and MCP as JSON Schema.
@@ -78,8 +85,8 @@ export const determinationShape: ContractShape = objectShape({
 	effect: literalShape(PROGRAM_EFFECTS),
 	state: literalShape(CHECK_STATES),
 	scope: optionalShape(stringShape()),
-	message: optionalShape(stringShape()),
-	premises: arrayShape(premiseShape),
+	message: optionalShape(arrayShape(unionShape(stringShape(), messageSlotShape))),
+	checks: arrayShape(checkResultShape),
 })
 
 /** Describes a `ProgramResult` in its JSON projection. */
@@ -94,7 +101,7 @@ export const programResultShape: ContractShape = objectShape({
 	determinations: arrayShape(determinationShape),
 	success: booleanShape(),
 	trace: arrayShape(stringShape()),
-	errors: arrayShape(stringShape()),
+	refusals: arrayShape(reasonRefusalShape),
 	faults: arrayShape(auditFaultShape()),
 	repairs: arrayShape(auditFaultShape()),
 	defaulted: arrayShape(fieldPathShape),
@@ -123,7 +130,7 @@ export const aggregateResultShape: ContractShape = objectShape({
 	sums: programSumsShape,
 	success: booleanShape(),
 	trace: arrayShape(stringShape()),
-	errors: arrayShape(stringShape()),
+	refusals: arrayShape(reasonRefusalShape),
 	faults: arrayShape(auditFaultShape()),
 	repairs: arrayShape(auditFaultShape()),
 	defaulted: arrayShape(fieldPathShape),

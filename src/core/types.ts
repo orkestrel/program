@@ -2,20 +2,22 @@ import type { AuditFault, ContractShape, FieldPath, JSONValue } from '@orkestrel
 import type { EmitterErrorHandler, EmitterHooks, EmitterInterface } from '@orkestrel/emitter'
 import type {
 	Eligibility,
-	Premise,
+	MessageSlot,
 	QualificationDefinition,
 	QualificationResult,
 	QualifierInterface,
 } from '@orkestrel/qualifier'
 import type { RatingDefinition, RatingResult, RaterInterface } from '@orkestrel/rater'
 import type {
+	CheckResult,
 	CheckState,
 	LogicalDefinition,
 	ReasonInterface,
+	ReasonRefusal,
 	ReasonValidationResult,
 	Subject,
 } from '@orkestrel/reason'
-import type { STATUSES } from './constants.js'
+import type { PROGRAM_PARTS, STATUSES } from './constants.js'
 
 /** Identifies a final authority outcome, derived from global eligibility. */
 export type Disposition = 'approved' | 'denied' | 'submitted'
@@ -32,6 +34,16 @@ export type Status = (typeof STATUSES)[number]
 
 /** Identifies a post-qualification program determination effect. */
 export type ProgramEffect = 'notice' | 'limit'
+
+/**
+ * Identifies the part of a run that opens a refusal's `path`.
+ *
+ * @remarks
+ * `qualification` — the program's own door included, because the qualification stands in for a
+ * subject it refused. `rating` — the rated lines. `authority` — the final authority. `aggregate` —
+ * the batch and its gates.
+ */
+export type ProgramPart = (typeof PROGRAM_PARTS)[number]
 
 /** Identifies a coded {@link ProgramError} programmer-error code. */
 export type ProgramErrorCode =
@@ -97,15 +109,17 @@ export interface Notice {
  *
  * @remarks
  * `state` is `met` for a notice and for a limit that fired. A limit that did not fire produces no
- * determination.
+ * determination. `message` is the authored text split at its tokens, with no part empty: a notice's
+ * slots hold what the door admitted, and a limit's hold the record its rule read, so their fields
+ * open with `outcome` or `aggregate`. `checks` is the rule result's own, empty for a notice.
  */
 export interface Determination {
 	readonly id: string
 	readonly effect: ProgramEffect
 	readonly state: CheckState
 	readonly scope?: string
-	readonly message?: string
-	readonly premises: readonly Premise[]
+	readonly message?: ReadonlyArray<string | MessageSlot>
+	readonly checks: readonly CheckResult[]
 }
 
 /** Describes batch aggregate fields, an optional partition field, and optional gates. */
@@ -175,9 +189,11 @@ export interface ProgramDefinition {
  *
  * @remarks
  * `faults` names the inputs a question can be asked about, from the door, the qualification, and
- * the rating. A read of the `aggregate` projection is no input and stays in `errors`, and so does
- * anything an authority could not read. `repairs` and `defaulted` are what the doors accepted and
- * filled. `success` is the verdict, and `errors` says why it is false.
+ * the rating. `refusals` says why else the run refused, each `path` opened by its
+ * {@link ProgramPart} and then the part's own. A read of the `aggregate` projection is no input, so
+ * it is an `unread` refusal, and so is anything an authority could not read. `success` is false
+ * exactly when `refusals` or `faults` holds an entry. `repairs` and `defaulted` are what the doors
+ * accepted and filled.
  */
 export interface ProgramResult {
 	readonly id: string
@@ -189,8 +205,8 @@ export interface ProgramResult {
 	 *
 	 * @remarks
 	 * Present only when the program has an `authority`, the execution succeeded
-	 * (qualification, rating when it ran, and authority all produced no errors),
-	 * no `limit` determination applied, and status is not `unrated`.
+	 * (no refusal and no fault), no `limit` determination applied, and status is
+	 * not `unrated`.
 	 */
 	readonly disposition?: Disposition
 	readonly qualification: QualificationResult
@@ -198,7 +214,7 @@ export interface ProgramResult {
 	readonly determinations: readonly Determination[]
 	readonly success: boolean
 	readonly trace: readonly string[]
-	readonly errors: readonly string[]
+	readonly refusals: readonly ReasonRefusal[]
 	readonly faults: readonly AuditFault[]
 	readonly repairs: readonly AuditFault[]
 	readonly defaulted: readonly FieldPath[]
@@ -209,9 +225,10 @@ export interface ProgramResult {
  *
  * @remarks
  * `faults`, `repairs`, and `defaulted` gather every subject's, each once by path, and each
- * subject keeps its own. `sums` and `groups` read only subjects the door admitted. While any
- * subject is refused the sums are not the batch's, so no subject reads the `aggregate` projection
- * and no gate runs.
+ * subject keeps its own. `refusals` lists every subject's in order, then the gates', whose `path`
+ * opens with `aggregate`. `success` is false exactly when `refusals` or `faults` holds an entry.
+ * `sums` and `groups` read only subjects the door admitted. While any subject is refused the sums
+ * are not the batch's, so no subject reads the `aggregate` projection and no gate runs.
  */
 export interface AggregateResult {
 	readonly id: string
@@ -224,7 +241,7 @@ export interface AggregateResult {
 	readonly sums: Readonly<Record<string, number>>
 	readonly success: boolean
 	readonly trace: readonly string[]
-	readonly errors: readonly string[]
+	readonly refusals: readonly ReasonRefusal[]
 	readonly faults: readonly AuditFault[]
 	readonly repairs: readonly AuditFault[]
 	readonly defaulted: readonly FieldPath[]
@@ -257,17 +274,14 @@ export type ProgramEventMap = {
  * owned when omitted. `engine` — an injected, caller-owned reason engine;
  * created and owned when omitted. `validate` — if `true`, the program validates
  * the definition at construction; if `false`, it compiles the definition
- * unvalidated. Default: {@link DEFAULT_PROGRAM_VALIDATE}. `labels` —
- * field-to-label overrides for determination premises, keyed by dot-joined
- * field. `on` — initial emitter hooks. `error` — the emitter's listener-error
- * handler.
+ * unvalidated. Default: {@link DEFAULT_PROGRAM_VALIDATE}. `on` — initial
+ * emitter hooks. `error` — the emitter's listener-error handler.
  */
 export interface ProgramOptions {
 	readonly qualifier?: QualifierInterface
 	readonly rater?: RaterInterface
 	readonly engine?: ReasonInterface
 	readonly validate?: boolean
-	readonly labels?: Readonly<Record<string, string>>
 	readonly on?: EmitterHooks<ProgramEventMap>
 	readonly error?: EmitterErrorHandler
 }
@@ -413,9 +427,8 @@ export type ProgramManagerEventMap = {
  * owned when omitted. `programs` — seed definitions compiled in order.
  * `validate` — if `true`, the manager validates each seeded and added
  * definition; if `false`, it compiles each definition unvalidated.
- * Default: {@link DEFAULT_PROGRAM_VALIDATE}. `labels` — field-to-label
- * overrides for determination premises, keyed by dot-joined field. `on` —
- * initial emitter hooks. `error` — the emitter's listener-error handler.
+ * Default: {@link DEFAULT_PROGRAM_VALIDATE}. `on` — initial emitter hooks.
+ * `error` — the emitter's listener-error handler.
  */
 export interface ProgramManagerOptions {
 	readonly qualifier?: QualifierInterface
@@ -423,7 +436,6 @@ export interface ProgramManagerOptions {
 	readonly engine?: ReasonInterface
 	readonly programs?: readonly ProgramDefinition[]
 	readonly validate?: boolean
-	readonly labels?: Readonly<Record<string, string>>
 	readonly on?: EmitterHooks<ProgramManagerEventMap>
 	readonly error?: EmitterErrorHandler
 }
@@ -503,8 +515,8 @@ export interface ProgramManagerInterface {
 	 *
 	 * @remarks
 	 * The compiled program borrows the manager's shared qualifier, rater, and reason
-	 * engine, and inherits the manager's `validate` and `labels` options. After
-	 * appending the program, the `add` event fires with its id.
+	 * engine, and inherits the manager's `validate` option. After appending the
+	 * program, the `add` event fires with its id.
 	 *
 	 * @param definition - The authored program definition to compile
 	 * @returns The compiled program

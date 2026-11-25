@@ -56,7 +56,7 @@ await new GuideCommand({
 		createRule,
 		createStaticFactor,
 	} = await import('@orkestrel/reason')
-	const { buildProgramDefinition, createProgram } = await import('@src/core')
+	const { buildNotice, buildProgramDefinition, createProgram } = await import('@src/core')
 	const { requireValue } = await import('@orkestrel/test')
 	const { describe, expect, it } = await import('vitest')
 	const sources = createSourceManager({ files, modules: MODULES })
@@ -291,6 +291,57 @@ await new GuideCommand({
 			} finally {
 				program.destroy()
 			}
+		})
+
+		it('returns the Refusals fence values', () => {
+			const qualification = createQualificationDefinition('q', 'Q', [
+				createLogicalDefinition('gates', 'Eligibility gates', [
+					createRule(
+						'licensed',
+						[createAtom('licensed', 'equals', false)],
+						createAtom('blocked', 'equals', true),
+					),
+				]),
+			])
+			const authority = createLogicalDefinition('authority', 'Authority', [
+				createRule(
+					'high',
+					[createAtom(['outcome', 'total'], 'above', 100)],
+					createAtom('reviewed', 'equals', true),
+				),
+			])
+			const program = createProgram(
+				buildProgramDefinition('unrated', 'Unrated program', qualification, undefined, {
+					notices: [buildNotice('audit', 'Audit for {{id}}')],
+					authority,
+				}),
+			)
+
+			try {
+				const result = program.execute({ id: 'risk-1', licensed: true })
+				expect(result.success).toBe(false)
+				expect(result.refusals).toEqual([
+					{
+						cause: 'unread',
+						path: ['authority'],
+						rule: 'high',
+						field: ['outcome', 'total'],
+						operator: 'above',
+					},
+				])
+				expect(result.determinations[0]?.message).toEqual([
+					'Audit for ',
+					{ field: ['id'], actual: 'risk-1' },
+				])
+			} finally {
+				program.destroy()
+			}
+		})
+
+		it('carries the Refusals fence lines the transcription copies', () => {
+			expect(guideText).toContain(
+				"const authority = createLogicalDefinition('authority', 'Authority', [\n\tcreateRule(\n\t\t'high',\n\t\t[createAtom(['outcome', 'total'], 'above', 100)],\n\t\tcreateAtom('reviewed', 'equals', true),\n\t),\n])\nconst program = createProgram(\n\tbuildProgramDefinition('unrated', 'Unrated program', qualification, undefined, {\n\t\tnotices: [buildNotice('audit', 'Audit for {{id}}')],\n\t\tauthority,\n\t}),\n)\n\nconst result = program.execute({ id: 'risk-1', licensed: true })\nresult.success // false\nresult.refusals // [{ cause: 'unread', path: ['authority'], rule: 'high', field: ['outcome', 'total'], operator: 'above' }]\nresult.determinations[0]?.message // ['Audit for ', { field: ['id'], actual: 'risk-1' }]\n\nprogram.destroy()",
+			)
 		})
 
 		it('carries the Surface fence lines the transcription copies', () => {
