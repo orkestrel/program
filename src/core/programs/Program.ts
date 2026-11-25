@@ -229,12 +229,12 @@ export class Program implements ProgramInterface {
 	 * or failed subject never reaches the rater, and a scoped ineligibility removes
 	 * only its line before the first rating call. The rater always receives what the door
 	 * admitted. Notices, status, optional authority, and the optional
-	 * decision follow, in that order. No authority reads an `incomplete` outcome, because it holds
+	 * disposition follow, in that order. No authority reads an `incomplete` outcome, because it holds
 	 * no answer to read.
 	 *
 	 * @param subject - The subject to execute
 	 * @returns A fresh program result carrying the nested qualification and rating
-	 * evidence, determinations, status, and optional decision
+	 * evidence, determinations, status, and optional disposition
 	 * @throws {@link ProgramError} Thrown when the program has been destroyed
 	 * (`'DESTROYED'`).
 	 * @throws {@link ProgramError} Thrown when the subject is not a record, or when a
@@ -402,7 +402,7 @@ export class Program implements ProgramInterface {
 			{ authority: resolved, admission },
 		)
 
-		if (result.decision !== undefined) this.#emitter.emit('decide', result.decision, result)
+		if (result.disposition !== undefined) this.#emitter.emit('decide', result.disposition, result)
 		this.#emitter.emit('execute', result)
 		return result
 	}

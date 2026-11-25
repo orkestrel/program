@@ -348,7 +348,7 @@ describe('Program', () => {
 	})
 
 	describe('authority and totals', () => {
-		it('runs authority last and omits decision when a limit applies', () => {
+		it('runs authority last and omits disposition when a limit applies', () => {
 			const program = createProgram(
 				buildProgramDefinition(
 					'authority-conditional',
@@ -364,14 +364,14 @@ describe('Program', () => {
 			expect(
 				result.determinations.some((entry) => entry.effect === 'limit' && entry.state === 'met'),
 			).toBe(true)
-			expect(result.decision).toBeUndefined()
+			expect(result.disposition).toBeUndefined()
 			program.destroy()
 		})
 
-		it('derives a decision when authority is clean', () => {
+		it('derives a disposition when authority is clean', () => {
 			const program = createProgram(buildAuthorityProgram(cleanAuthority))
 			const result = program.execute(eligibleSubject)
-			expect(result.decision).toBe('approved')
+			expect(result.disposition).toBe('approved')
 			expect(result.determinations.filter((entry) => entry.effect === 'limit')).toHaveLength(0)
 			program.destroy()
 		})
@@ -381,7 +381,7 @@ describe('Program', () => {
 			const denied = program.execute(ineligibleSubject)
 			expect(denied.status).toBe('ineligible')
 			expect(denied.rating).toBeUndefined()
-			expect(denied.decision).toBe('denied')
+			expect(denied.disposition).toBe('denied')
 
 			const referralProgram = createProgram(
 				buildProgramDefinition(
@@ -395,12 +395,12 @@ describe('Program', () => {
 			const submitted = referralProgram.execute(referralSubject)
 			expect(submitted.status).toBe('referral')
 			expect(submitted.rating).toBeUndefined()
-			expect(submitted.decision).toBe('submitted')
+			expect(submitted.disposition).toBe('submitted')
 			program.destroy()
 			referralProgram.destroy()
 		})
 
-		it('runs authority for unrated outcomes but omits decision', () => {
+		it('runs authority for unrated outcomes but omits disposition', () => {
 			const definition = buildProgramDefinition(
 				emptyLinesProgramDefinition.id,
 				emptyLinesProgramDefinition.name,
@@ -416,7 +416,7 @@ describe('Program', () => {
 			expect(
 				result.determinations.some((entry) => entry.effect === 'limit' && entry.state === 'met'),
 			).toBe(true)
-			expect(result.decision).toBeUndefined()
+			expect(result.disposition).toBeUndefined()
 			expect(events.names).toContain('determine')
 			expect(events.names).not.toContain('decide')
 			program.destroy()
@@ -427,7 +427,7 @@ describe('Program', () => {
 			const result = program.execute(coastalReferralSubject)
 			expect(result.qualification.eligibility).toBe('eligible')
 			expect(result.status).toBe('referral')
-			expect(result.decision).toBe('approved')
+			expect(result.disposition).toBe('approved')
 			program.destroy()
 		})
 	})
@@ -694,24 +694,24 @@ describe('Program', () => {
 	})
 
 	describe('authority error suppression', () => {
-		it('suppresses the decision and marks the result failed on a broken authority', () => {
+		it('suppresses the disposition and marks the result failed on a broken authority', () => {
 			const program = createProgram(brokenAuthorityProgramDefinition, { validate: false })
 			const result = program.execute({ id: 'broken-authority-subject' })
 			expect(result.success).toBe(false)
-			expect(result.decision).toBeUndefined()
+			expect(result.disposition).toBeUndefined()
 			expect(result.errors.length).toBeGreaterThan(0)
 			program.destroy()
 		})
 	})
 
-	describe('failed-qualification decision suppression', () => {
-		it('fails closed to referral with no decision even with a clean authority', () => {
+	describe('failed-qualification disposition suppression', () => {
+		it('fails closed to referral with no disposition even with a clean authority', () => {
 			const program = createProgram(failedQualificationWithAuthorityProgramDefinition)
 			const result = program.execute(eligibleSubject)
 			expect(result.success).toBe(false)
 			expect(result.eligibility).toBe('referral')
 			expect(result.status).toBe('incomplete')
-			expect(result.decision).toBeUndefined()
+			expect(result.disposition).toBeUndefined()
 			program.destroy()
 		})
 	})
@@ -729,7 +729,7 @@ describe('Program', () => {
 			const program = createProgram(eligibilityOnlyWithAuthorityProgramDefinition)
 			const result = program.execute(eligibleSubject)
 			expect(result.status).toBe('eligible')
-			expect(result.decision).toBe('approved')
+			expect(result.disposition).toBe('approved')
 			program.destroy()
 		})
 
@@ -737,7 +737,7 @@ describe('Program', () => {
 			const program = createProgram(eligibilityOnlyWithAuthorityProgramDefinition)
 			const result = program.execute(ineligibleSubject)
 			expect(result.status).toBe('ineligible')
-			expect(result.decision).toBe('denied')
+			expect(result.disposition).toBe('denied')
 			program.destroy()
 		})
 
@@ -758,7 +758,7 @@ describe('Program', () => {
 			)
 			const approved = authorized.execute(conditionalSubject)
 			expect(approved.status).toBe('conditional')
-			expect(approved.decision).toBe('approved')
+			expect(approved.disposition).toBe('approved')
 			authorized.destroy()
 		})
 
@@ -774,7 +774,7 @@ describe('Program', () => {
 			)
 			const result = program.execute(referralSubject)
 			expect(result.status).toBe('referral')
-			expect(result.decision).toBe('submitted')
+			expect(result.disposition).toBe('submitted')
 			program.destroy()
 		})
 
@@ -1118,13 +1118,13 @@ describe('Program — the door', () => {
 		{ shape },
 	)
 
-	it('a subject the shape refuses reads incomplete, referral, no decision, and runs nothing', () => {
+	it('a subject the shape refuses reads incomplete, referral, no disposition, and runs nothing', () => {
 		const engine = createRecordingEngine()
 		const program = createProgram(shaped, { engine })
 		const result = program.execute({ id: 'r' })
 		expect(result.status).toBe('incomplete')
 		expect(result.eligibility).toBe('referral')
-		expect(result.decision).toBeUndefined()
+		expect(result.disposition).toBeUndefined()
 		expect(result.rating).toBeUndefined()
 		expect(result.success).toBe(false)
 		expect(result.faults).toEqual([{ reason: 'missing', path: ['licensed'], expected: 'boolean' }])
@@ -1183,12 +1183,12 @@ describe('Program — missing information reads incomplete', () => {
 		),
 	])
 
-	it('a rule that cannot read an input leaves no decision, and asks for the input', () => {
+	it('a rule that cannot read an input leaves no disposition, and asks for the input', () => {
 		const program = createProgram(buildProgramDefinition('p', 'P', gate, undefined, { authority }))
 		const result = program.execute({ id: 'r' })
 		expect(result.status).toBe('incomplete')
 		expect(result.eligibility).toBe('referral')
-		expect(result.decision).toBeUndefined()
+		expect(result.disposition).toBeUndefined()
 		expect(result.success).toBe(false)
 		expect(result.faults.map((fault) => fault.path)).toEqual(['age'])
 		program.destroy()
@@ -1275,7 +1275,7 @@ describe('Program — missing information reads incomplete', () => {
 		)
 		const result = program.execute({ id: 'r' })
 		expect(result.success).toBe(false)
-		expect(result.decision).toBeUndefined()
+		expect(result.disposition).toBeUndefined()
 		expect(result.faults).toEqual([])
 		expect(result.status).toBe('eligible')
 		expect(result.errors).toEqual(['outcome.total: missing; expected number'])
@@ -1301,7 +1301,7 @@ describe('Program — missing information reads incomplete', () => {
 		const program = createProgram(buildProgramDefinition('p', 'P', typed, undefined, { authority }))
 		const result = program.execute({ id: 'r', seed: true })
 		expect(result.success).toBe(false)
-		expect(result.decision).toBeUndefined()
+		expect(result.disposition).toBeUndefined()
 		program.destroy()
 	})
 })
@@ -1494,7 +1494,7 @@ describe('Program — what validate refuses', () => {
 			})
 			expect(result.success).toBe(true)
 			expect(result.rating?.total).toBeLessThan(1000000)
-			expect(result.decision).toBe('approved')
+			expect(result.disposition).toBe('approved')
 			expect(result.determinations.filter((entry) => entry.effect === 'limit')).toEqual([])
 			expect(() => program.execute({ ...eligibleSubject, outcome: { total: 2000000 } })).toThrow(
 				/reserved/,
@@ -1681,14 +1681,14 @@ describe('Program — what a borrowed part says', () => {
 		const result = program.execute({ n: 1 })
 		expect(result.status).toBe('incomplete')
 		expect(result.eligibility).toBe('referral')
-		expect(result.decision).toBeUndefined()
+		expect(result.disposition).toBeUndefined()
 		expect(result.success).toBe(false)
 		expect(result.faults).toEqual([])
 		expect(result.errors.length).toBeGreaterThan(0)
 		program.destroy()
 	})
 
-	it('an input fault suppresses a decision, whatever a borrowed qualifier calls success', () => {
+	it('an input fault suppresses a disposition, whatever a borrowed qualifier calls success', () => {
 		const fault = { reason: 'missing', path: 'age', expected: 'number' } as const
 		const qualifier = createFixedQualifier(
 			buildQualificationResult({ eligibility: 'ineligible', faults: [fault] }),
@@ -1696,7 +1696,7 @@ describe('Program — what a borrowed part says', () => {
 		const program = createProgram(authored, { qualifier, validate: false })
 		const result = program.execute({ id: 'a' })
 		expect(result.status).toBe('ineligible')
-		expect(result.decision).toBeUndefined()
+		expect(result.disposition).toBeUndefined()
 		expect(result.success).toBe(false)
 		expect(result.errors).toEqual(['age: missing; expected number'])
 		program.destroy()
@@ -1720,7 +1720,7 @@ describe('Program — what a borrowed part says', () => {
 		const engine = createFixedEngine(resolved)
 		const program = createProgram(authored, { qualifier, engine, validate: false })
 		const result = program.execute({ id: 'a' })
-		expect(result.decision).toBeUndefined()
+		expect(result.disposition).toBeUndefined()
 		expect(result.success).toBe(false)
 		expect(result.errors).toEqual(['The program failed and said nothing'])
 		program.destroy()
@@ -1736,7 +1736,7 @@ describe('Program — what a borrowed part says', () => {
 		const result = program.execute({ id: 'a' })
 		expect(result.success).toBe(false)
 		expect(result.errors).toEqual(['failed'])
-		expect(result.decision).toBeUndefined()
+		expect(result.disposition).toBeUndefined()
 		program.destroy()
 		qualifier.destroy()
 	})
@@ -1807,7 +1807,7 @@ describe('Program — published contracts', () => {
 		program.destroy()
 	})
 
-	it('a result with limits, premises, and a decision crosses', () => {
+	it('a result with limits, premises, and a disposition crosses', () => {
 		const program = createProgram(
 			buildProgramDefinition(
 				'authority-conditional',

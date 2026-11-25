@@ -37,8 +37,8 @@ import {
 	buildQualificationSubject,
 	buildRefusedQualification,
 	completeTallies,
-	decideEligibility,
 	deriveStatus,
+	eligibilityToDisposition,
 	findAggregateGap,
 	findMissingScopes,
 	formatGroupKey,
@@ -268,11 +268,11 @@ describe('helpers', () => {
 		})
 	})
 
-	describe('decideEligibility', () => {
-		it('maps eligibilities to decisions', () => {
-			expect(decideEligibility('eligible')).toBe('approved')
-			expect(decideEligibility('ineligible')).toBe('denied')
-			expect(decideEligibility('referral')).toBe('submitted')
+	describe('eligibilityToDisposition', () => {
+		it('maps eligibilities to dispositions', () => {
+			expect(eligibilityToDisposition('eligible')).toBe('approved')
+			expect(eligibilityToDisposition('ineligible')).toBe('denied')
+			expect(eligibilityToDisposition('referral')).toBe('submitted')
 		})
 	})
 
@@ -326,7 +326,7 @@ describe('helpers', () => {
 	})
 
 	describe('buildProgramResult', () => {
-		it('omits rating when absent and omits decision without authority', () => {
+		it('omits rating when absent and omits disposition without authority', () => {
 			const qualification = buildQualificationResult({ eligibility: 'ineligible' })
 			const result = buildProgramResult(
 				standardProgramDefinition,
@@ -336,10 +336,10 @@ describe('helpers', () => {
 				'ineligible',
 			)
 			expect(result.rating).toBeUndefined()
-			expect(result.decision).toBeUndefined()
+			expect(result.disposition).toBeUndefined()
 		})
 
-		it('includes decision only when authority is clean and status is not unrated', () => {
+		it('includes disposition only when authority is clean and status is not unrated', () => {
 			const qualification = buildQualificationResult({ eligibility: 'eligible' })
 			const authority = createLogicalDefinition('authority', 'Authority', [
 				createRule(
@@ -361,7 +361,7 @@ describe('helpers', () => {
 				'eligible',
 				{ authority: resolved },
 			)
-			expect(approved.decision).toBe('approved')
+			expect(approved.disposition).toBe('approved')
 
 			const limited = buildProgramResult(
 				standardProgramDefinition,
@@ -371,7 +371,7 @@ describe('helpers', () => {
 				'conditional',
 				{ authority: resolved },
 			)
-			expect(limited.decision).toBeUndefined()
+			expect(limited.disposition).toBeUndefined()
 
 			const unrated = buildProgramResult(
 				standardProgramDefinition,
@@ -381,7 +381,7 @@ describe('helpers', () => {
 				'unrated',
 				{ authority: resolved },
 			)
-			expect(unrated.decision).toBeUndefined()
+			expect(unrated.disposition).toBeUndefined()
 			rater.destroy()
 			engine.destroy()
 		})

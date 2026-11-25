@@ -3,8 +3,8 @@ import type {
 	AggregateGroup,
 	AggregateDefinition,
 	AggregateResult,
-	Decision,
 	Determination,
+	Disposition,
 	Notice,
 	ProgramDefinition,
 	ProgramEffect,
@@ -35,19 +35,19 @@ import { isCheckState, isContractShape, isFieldPath, isLogicalDefinition } from 
 import { STATUSES } from './constants.js'
 
 /**
- * Determines whether a value is a {@link Decision} literal.
+ * Determines whether a value is a {@link Disposition} literal.
  *
  * @param value - The candidate value
- * @returns True if `value` is a {@link Decision}; false otherwise
+ * @returns True if `value` is a {@link Disposition}; false otherwise
  *
  * @example
  * ```ts
- * import { isDecision } from '@orkestrel/program'
+ * import { isDisposition } from '@orkestrel/program'
  *
- * isDecision('approved') // true
+ * isDisposition('approved') // true
  * ```
  */
-export const isDecision: Guard<Decision> = literalOf('approved', 'denied', 'submitted')
+export const isDisposition: Guard<Disposition> = literalOf('approved', 'denied', 'submitted')
 
 /**
  * Determines whether a value is a {@link Status} literal.
@@ -293,7 +293,7 @@ export const isProgramResult: Guard<ProgramResult> = objectOf(
 		name: isString,
 		eligibility: isEligibility,
 		status: isStatus,
-		decision: isDecision,
+		disposition: isDisposition,
 		qualification: isQualificationResult,
 		rating: isRatingResult,
 		determinations: arrayOf(isDetermination),
@@ -304,7 +304,7 @@ export const isProgramResult: Guard<ProgramResult> = objectOf(
 		repairs: arrayOf(isAuditFault),
 		defaulted: arrayOf(isFieldPath),
 	},
-	['decision', 'rating'],
+	['disposition', 'rating'],
 )
 
 /**

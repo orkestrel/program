@@ -12,19 +12,19 @@ first-class eligibility-only program — the rater is never invoked, an eligible
 subject resolves to `'eligible'` (or `'conditional'` under an applied condition),
 and status is never `'unrated'`; an authored rating with zero lines still yields
 `'unrated'`, unchanged. A definition's `shape` is read at the door before anything else reads the
-subject, and missing information reads `'incomplete'` with eligibility `'referral'` and no decision.
+subject, and missing information reads `'incomplete'` with eligibility `'referral'` and no disposition.
 The rater always receives what the door admitted; qualification and aggregate working projections
 stay private to orchestration.
 `Program` executes synchronously. Its result is repeatable only while inputs and
 options stay unchanged and dependency behavior remains unchanged and deterministic.
 
 `Program` performs no reasoning arithmetic. It owns orchestration and business
-outcomes — notices, authority, status, decisions, and batch aggregates — while
+outcomes — notices, authority, status, dispositions, and batch aggregates — while
 delegating eligibility to `Qualifier`, amounts and worksheets to `Rater`, and
 logical or quantitative mechanics to the shared `@orkestrel/reason` engine behind
 them. Every output is a fresh `ProgramResult` or `AggregateResult` carrying the
 nested qualification and rating evidence, program determinations, trace, errors,
-status, optional decision, and the `faults`, `repairs`, and `defaulted` a caller asks and reports from.
+status, optional disposition, and the `faults`, `repairs`, and `defaulted` a caller asks and reports from.
 `Program` either receives injected qualifier,
 rater, and engine instances (never destroyed by `Program`) or creates and owns
 one shared quantitative-plus-logical engine (`bail: false`), destroyed in
@@ -126,30 +126,30 @@ manager.destroy()
 
 ### Types
 
-| Name                      | Kind      | Signature                                                                                                                                                                                                                                                                                                                                                                               | Summary                                                                                                |
-| ------------------------- | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `Decision`                | type      | `'approved' \| 'denied' \| 'submitted'`                                                                                                                                                                                                                                                                                                                                                 | Identifies a final authority outcome, derived from global eligibility.                                 |
-| `Status`                  | type      | `(typeof STATUSES)[number]`                                                                                                                                                                                                                                                                                                                                                             | Identifies the presentation and tally status derived from eligibility, conditions, and rating success. |
-| `ProgramEffect`           | type      | `'notice' \| 'limit'`                                                                                                                                                                                                                                                                                                                                                                   | Identifies a post-qualification program determination effect.                                          |
-| `ProgramErrorCode`        | type      | `'DUPLICATE' \| 'MISSING' \| 'DEFINITION' \| 'MISMATCH' \| 'RESERVED' \| 'DESTROYED'`                                                                                                                                                                                                                                                                                                   | Identifies a coded `ProgramError` programmer-error code.                                               |
-| `ProgramInput`            | interface | `{ description?, notices?, authority?, aggregate?, metadata?, shape? }`                                                                                                                                                                                                                                                                                                                 | Describes the optional fields accepted by `buildProgramDefinition`.                                    |
-| `NoticeInput`             | interface | `{ scope? }`                                                                                                                                                                                                                                                                                                                                                                            | Describes the optional fields accepted by `buildNotice`.                                               |
-| `AggregateInput`          | interface | `{ partition?, gates? }`                                                                                                                                                                                                                                                                                                                                                                | Describes the optional fields accepted by `buildAggregateDefinition`.                                  |
-| `Notice`                  | interface | `{ id, message, scope? }`                                                                                                                                                                                                                                                                                                                                                               | Describes an authored, unconditional program notice.                                                   |
-| `Determination`           | interface | `{ id, effect, state, scope?, message?, premises }`                                                                                                                                                                                                                                                                                                                                     | Describes one resolved notice or authority-limit outcome.                                              |
-| `AggregateDefinition`     | interface | `{ fields, partition?, gates? }`                                                                                                                                                                                                                                                                                                                                                        | Describes batch aggregate fields, an optional partition field, and optional gates.                     |
-| `AggregateProjection`     | interface | `{ count, sums, group? }`                                                                                                                                                                                                                                                                                                                                                               | Describes one subject's private aggregate working projection.                                          |
-| `AggregateGroup`          | interface | `{ key, count, sums }`                                                                                                                                                                                                                                                                                                                                                                  | Describes one batch aggregate partition.                                                               |
-| `Tally`                   | interface | `{ count, sums }`                                                                                                                                                                                                                                                                                                                                                                       | Describes a status tally — a count plus summed aggregate fields.                                       |
-| `ProgramDefinition`       | interface | `{ id, name, description?, qualification, rating?, notices?, authority?, aggregate?, metadata?, shape? }`                                                                                                                                                                                                                                                                               | Describes a pure authored program definition.                                                          |
-| `ProgramResult`           | interface | `{ id, name, eligibility, status, decision?, qualification, rating?, determinations, success, trace, errors, faults, repairs, defaulted }`                                                                                                                                                                                                                                              | Describes one subject's complete program outcome.                                                      |
-| `AggregateResult`         | interface | `{ id, name, subjects, determinations, groups, tallies, count, sums, success, trace, errors, faults, repairs, defaulted }`                                                                                                                                                                                                                                                              | Describes a batch program outcome across every subject.                                                |
-| `ProgramEventMap`         | type      | `{ readonly qualify: readonly [result: QualificationResult]; readonly rate: readonly [result: RatingResult]; readonly determine: readonly [result: Determination]; readonly decide: readonly [decision: Decision, result: ProgramResult]; readonly execute: readonly [result: ProgramResult]; readonly aggregate: readonly [result: AggregateResult]; readonly destroy: readonly []; }` | Describes the push observation surface of a `ProgramInterface`.                                        |
-| `ProgramOptions`          | interface | `{ qualifier?, rater?, engine?, validate?, labels?, on?, error? }`                                                                                                                                                                                                                                                                                                                      | Describes the options for `createProgram` / the `Program` constructor.                                 |
-| `ProgramInterface`        | interface | `{ id, name, definition, emitter, execute(), validate(), destroy() }`                                                                                                                                                                                                                                                                                                                   | Defines one compiled program that composes one qualifier and one rater over a shared reason engine.    |
-| `ProgramManagerEventMap`  | type      | `{ readonly add: readonly [id: string]; readonly remove: readonly [id: string]; readonly destroy: readonly []; }`                                                                                                                                                                                                                                                                       | Describes the push observation surface of a `ProgramManagerInterface`.                                 |
-| `ProgramManagerOptions`   | interface | `{ qualifier?, rater?, engine?, programs?, validate?, labels?, on?, error? }`                                                                                                                                                                                                                                                                                                           | Describes the options for `createProgramManager` / the `ProgramManager` constructor.                   |
-| `ProgramManagerInterface` | interface | `{ emitter, count, has(), program(), programs(), add(), remove(), destroy() }`                                                                                                                                                                                                                                                                                                          | Defines an ordered manager over compiled programs, sharing one qualifier and rater.                    |
+| Name                      | Kind      | Signature                                                                                                                                                                                                                                                                                                                                                                                     | Summary                                                                                                |
+| ------------------------- | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `Disposition`             | type      | `'approved' \| 'denied' \| 'submitted'`                                                                                                                                                                                                                                                                                                                                                       | Identifies a final authority outcome, derived from global eligibility.                                 |
+| `Status`                  | type      | `(typeof STATUSES)[number]`                                                                                                                                                                                                                                                                                                                                                                   | Identifies the presentation and tally status derived from eligibility, conditions, and rating success. |
+| `ProgramEffect`           | type      | `'notice' \| 'limit'`                                                                                                                                                                                                                                                                                                                                                                         | Identifies a post-qualification program determination effect.                                          |
+| `ProgramErrorCode`        | type      | `'DUPLICATE' \| 'MISSING' \| 'DEFINITION' \| 'MISMATCH' \| 'RESERVED' \| 'DESTROYED'`                                                                                                                                                                                                                                                                                                         | Identifies a coded `ProgramError` programmer-error code.                                               |
+| `ProgramInput`            | interface | `{ description?, notices?, authority?, aggregate?, metadata?, shape? }`                                                                                                                                                                                                                                                                                                                       | Describes the optional fields accepted by `buildProgramDefinition`.                                    |
+| `NoticeInput`             | interface | `{ scope? }`                                                                                                                                                                                                                                                                                                                                                                                  | Describes the optional fields accepted by `buildNotice`.                                               |
+| `AggregateInput`          | interface | `{ partition?, gates? }`                                                                                                                                                                                                                                                                                                                                                                      | Describes the optional fields accepted by `buildAggregateDefinition`.                                  |
+| `Notice`                  | interface | `{ id, message, scope? }`                                                                                                                                                                                                                                                                                                                                                                     | Describes an authored, unconditional program notice.                                                   |
+| `Determination`           | interface | `{ id, effect, state, scope?, message?, premises }`                                                                                                                                                                                                                                                                                                                                           | Describes one resolved notice or authority-limit outcome.                                              |
+| `AggregateDefinition`     | interface | `{ fields, partition?, gates? }`                                                                                                                                                                                                                                                                                                                                                              | Describes batch aggregate fields, an optional partition field, and optional gates.                     |
+| `AggregateProjection`     | interface | `{ count, sums, group? }`                                                                                                                                                                                                                                                                                                                                                                     | Describes one subject's private aggregate working projection.                                          |
+| `AggregateGroup`          | interface | `{ key, count, sums }`                                                                                                                                                                                                                                                                                                                                                                        | Describes one batch aggregate partition.                                                               |
+| `Tally`                   | interface | `{ count, sums }`                                                                                                                                                                                                                                                                                                                                                                             | Describes a status tally — a count plus summed aggregate fields.                                       |
+| `ProgramDefinition`       | interface | `{ id, name, description?, qualification, rating?, notices?, authority?, aggregate?, metadata?, shape? }`                                                                                                                                                                                                                                                                                     | Describes a pure authored program definition.                                                          |
+| `ProgramResult`           | interface | `{ id, name, eligibility, status, disposition?, qualification, rating?, determinations, success, trace, errors, faults, repairs, defaulted }`                                                                                                                                                                                                                                                 | Describes one subject's complete program outcome.                                                      |
+| `AggregateResult`         | interface | `{ id, name, subjects, determinations, groups, tallies, count, sums, success, trace, errors, faults, repairs, defaulted }`                                                                                                                                                                                                                                                                    | Describes a batch program outcome across every subject.                                                |
+| `ProgramEventMap`         | type      | `{ readonly qualify: readonly [result: QualificationResult]; readonly rate: readonly [result: RatingResult]; readonly determine: readonly [result: Determination]; readonly decide: readonly [disposition: Disposition, result: ProgramResult]; readonly execute: readonly [result: ProgramResult]; readonly aggregate: readonly [result: AggregateResult]; readonly destroy: readonly []; }` | Describes the push observation surface of a `ProgramInterface`.                                        |
+| `ProgramOptions`          | interface | `{ qualifier?, rater?, engine?, validate?, labels?, on?, error? }`                                                                                                                                                                                                                                                                                                                            | Describes the options for `createProgram` / the `Program` constructor.                                 |
+| `ProgramInterface`        | interface | `{ id, name, definition, emitter, execute(), validate(), destroy() }`                                                                                                                                                                                                                                                                                                                         | Defines one compiled program that composes one qualifier and one rater over a shared reason engine.    |
+| `ProgramManagerEventMap`  | type      | `{ readonly add: readonly [id: string]; readonly remove: readonly [id: string]; readonly destroy: readonly []; }`                                                                                                                                                                                                                                                                             | Describes the push observation surface of a `ProgramManagerInterface`.                                 |
+| `ProgramManagerOptions`   | interface | `{ qualifier?, rater?, engine?, programs?, validate?, labels?, on?, error? }`                                                                                                                                                                                                                                                                                                                 | Describes the options for `createProgramManager` / the `ProgramManager` constructor.                   |
+| `ProgramManagerInterface` | interface | `{ emitter, count, has(), program(), programs(), add(), remove(), destroy() }`                                                                                                                                                                                                                                                                                                                | Defines an ordered manager over compiled programs, sharing one qualifier and rater.                    |
 
 Every public data member is `readonly`, every optional key is omitted rather than
 `undefined`, and each name is single-word within its entity. Qualifier
@@ -164,14 +164,14 @@ rater supplies `RatingDefinition` and `RatingResult`; reason supplies
 | Name                       | Kind  | Signature                                                                                 | Summary                                                                                                  |
 | -------------------------- | ----- | ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
 | `PROGRAM_EFFECTS`          | const | `readonly ProgramEffect[]`                                                                | Lists every `ProgramEffect` literal, the source the determination shape reads.                           |
-| `DECISIONS`                | const | `readonly Decision[]`                                                                     | Lists every `Decision` literal, the source the decision shape reads.                                     |
+| `DISPOSITIONS`             | const | `readonly Disposition[]`                                                                  | Lists every `Disposition` literal, the source the disposition shape reads.                               |
 | `DEFAULT_PROGRAM_VALIDATE` | const | `true`                                                                                    | Names the default definition validation policy, `true`, for `createProgram` / `ProgramManager.add`.      |
 | `STATUSES`                 | const | `readonly ["ineligible", "referral", "incomplete", "conditional", "unrated", "eligible"]` | Lists every `Status` literal in tally order — the source the union and its guard derive from.            |
-| `ELIGIBILITY_DECISIONS`    | const | `Readonly<Record<Eligibility, Decision>>`                                                 | Maps each global eligibility to its deterministic authority decision.                                    |
+| `ELIGIBILITY_DISPOSITIONS` | const | `Readonly<Record<Eligibility, Disposition>>`                                              | Maps each global eligibility to its deterministic authority disposition.                                 |
 | `AGGREGATE_KEY`            | const | `"aggregate"`                                                                             | Names the reserved working-subject key a batch's aggregate projection is written under, `'aggregate'`.   |
 | `OUTCOME_KEY`              | const | `"outcome"`                                                                               | Names the reserved working-subject key the authority's outcome projection is written under, `'outcome'`. |
 
-`STATUSES` and `ELIGIBILITY_DECISIONS` are `Object.freeze`d; the reserved keys and
+`STATUSES` and `ELIGIBILITY_DISPOSITIONS` are `Object.freeze`d; the reserved keys and
 the validation default are primitives. The reserved keys exist only for composed
 program execution — neither sibling package reserves these subject keys.
 `completeTallies` writes every `Status` member as a literal record, and `isTallies`
@@ -219,7 +219,7 @@ A `validate` result belongs to `@orkestrel/reason`, so narrow one with the
 
 | Name                    | Kind     | Signature                                                       | Summary                                                              |
 | ----------------------- | -------- | --------------------------------------------------------------- | -------------------------------------------------------------------- |
-| `isDecision`            | const    | `Guard<Decision>`                                               | Determines whether a value is a `Decision` literal.                  |
+| `isDisposition`         | const    | `Guard<Disposition>`                                            | Determines whether a value is a `Disposition` literal.               |
 | `isStatus`              | const    | `Guard<Status>`                                                 | Determines whether a value is a `Status` literal.                    |
 | `isProgramEffect`       | const    | `Guard<ProgramEffect>`                                          | Determines whether a value is a `ProgramEffect` literal.             |
 | `isNotice`              | function | `(value: unknown) => value is Notice`                           | Determines whether a value is an exact `Notice` record.              |
@@ -242,15 +242,15 @@ members because `Record<Status, Tally>` does not forbid them.
 import {
 	isAggregateDefinition,
 	isAggregateResult,
-	isDecision,
 	isDetermination,
+	isDisposition,
 	isNotice,
 	isProgramDefinition,
 	isProgramResult,
 	isStatus,
 } from '@orkestrel/program'
 
-isDecision('approved') // true
+isDisposition('approved') // true
 isStatus('conditional') // true
 isNotice({ id: 'file', message: 'Subject retained for audit' }) // true
 isAggregateDefinition({ fields: ['amount'], partition: 'location' }) // true
@@ -285,7 +285,7 @@ itself read.
 | `isInputFault`              | function | `(fault: AuditFault) => boolean`                                                                                                                                                                                                                                                                       | Determines whether a fault names an input a question can be asked about.                                                             |
 | `selectProgramLines`        | function | `(lines: readonly LineDefinition[], scopes: Readonly<Record<string, Eligibility>>) => readonly LineDefinition[]`                                                                                                                                                                                       | Selects the rating lines a subject may be rated on from scoped eligibility.                                                          |
 | `deriveStatus`              | function | `(definition: ProgramDefinition, qualification: QualificationResult, rating?: RatingResult) => Status`                                                                                                                                                                                                 | Derives the final program `Status` from a definition's rating policy and qualification/rating evidence.                              |
-| `decideEligibility`         | function | `(eligibility: Eligibility) => Decision`                                                                                                                                                                                                                                                               | Maps a global `Eligibility` to its deterministic authority `Decision`.                                                               |
+| `eligibilityToDisposition`  | function | `(eligibility: Eligibility) => Disposition`                                                                                                                                                                                                                                                            | Maps a global `Eligibility` to its deterministic authority `Disposition`.                                                            |
 | `buildNoticeDeterminations` | function | `(notices: readonly Notice[], subject: Readonly<Record<string, unknown>>) => readonly Determination[]`                                                                                                                                                                                                 | Resolves authored `Notice` values into unconditionally-applied `notice` `Determination` values.                                      |
 | `buildLimitDeterminations`  | function | `(definition: LogicalDefinition, result: LogicalResult, working: Readonly<Record<string, unknown>>, labels?: Readonly<Record<string, string>>) => readonly Determination[]`                                                                                                                            | Converts a logical result's applied rules into `limit` `Determination` values.                                                       |
 | `buildProgramResult`        | function | `(definition: ProgramDefinition, qualification: QualificationResult, rating: RatingResult \| undefined, determinations: readonly Determination[], status: Status, options?: { readonly authority?: LogicalResult; readonly admission?: SubjectAdmission; }) => ProgramResult`                          | Assembles a `ProgramResult` from its qualification, rating, and determination parts — before or after authority.                     |
@@ -312,13 +312,13 @@ itself read.
 | `buildAggregateDefinition`  | function | `(fields: readonly FieldPath[], input?: AggregateInput) => AggregateDefinition`                                                                                                                                                                                                                        | Builds a fresh `AggregateDefinition`.                                                                                                |
 
 The per-subject orchestration leaves guard the subject, select surviving lines, and
-map eligibility to a decision:
+map eligibility to a disposition:
 
 ```ts
 import {
 	assertProgramDefinition,
 	assertProgramSubject,
-	decideEligibility,
+	eligibilityToDisposition,
 	hasProgramKey,
 	selectProgramLines,
 } from '@orkestrel/program'
@@ -328,7 +328,7 @@ hasProgramKey({ id: 'r1', aggregate: {} }) // true
 assertProgramSubject({ id: 'r1' }) // narrows to Subject; throws ProgramError('RESERVED') on a reserved key
 assertProgramDefinition(definition) // throws ProgramError('MISSING' | 'DUPLICATE') at construction, regardless of options.validate
 selectProgramLines(lines, { wind: 'ineligible' }) // every line except the 'wind' line
-decideEligibility('eligible') // 'approved'
+eligibilityToDisposition('eligible') // 'approved'
 ```
 
 The batch leaves sum configured fields, partition subjects, and seed zero records:
@@ -521,7 +521,7 @@ For one subject:
 13. run optional authority against the private outcome projection, unless the status is
     `incomplete`, whose outcome holds no answer to read
 14. build and emit limit determinations
-15. derive the optional decision
+15. derive the optional disposition
 16. emit `decide` when present
 17. emit `execute`
 
@@ -531,7 +531,7 @@ eligibility itself was valid.
 When `ProgramDefinition.rating` is omitted, line selection reads an empty line list,
 rating is always skipped, and `rating` stays `undefined` for the whole execution —
 the program is eligibility-only and the rater is never invoked, yet the remaining
-steps (notices, status, authority, decision) still run.
+steps (notices, status, authority, disposition) still run.
 
 ### Qualification is terminal
 
@@ -585,9 +585,9 @@ A rating failure is not converted into ineligibility:
 - program status becomes `unrated`
 - program success becomes false because execution encountered technical errors
 - authority receives `rated: true` and `status: 'unrated'`
-- authority still runs and may emit `limit` determinations; the `decision` is suppressed because `status` is `unrated` (a decision gate, listed later)
+- authority still runs and may emit `limit` determinations; the `disposition` is suppressed because `status` is `unrated` (a disposition gate, listed later)
 
-Scoped referral keeps global eligibility `eligible` while status remains `referral`, so a clean authority still yields an `approved` decision.
+Scoped referral keeps global eligibility `eligible` while status remains `referral`, so a clean authority still yields an `approved` disposition.
 
 ### Notices
 
@@ -595,7 +595,7 @@ Notices are unconditional authored output. They:
 
 - are emitted whether the subject is eligible or terminal
 - may carry a scope for presentation
-- never affect eligibility, status, line selection, or decision
+- never affect eligibility, status, line selection, or disposition
 - interpolate against the original subject
 - are represented as `Determination` with `effect: 'notice'`
 
@@ -604,7 +604,7 @@ Notices are unconditional authored output. They:
 Authority is optional and runs last, over a private `outcome` projection of the
 assembled result — its id, eligibility, status, whether it rated, total, and scoped
 eligibility — never the mutable internal state of either sibling engine. Applied
-authority rules become `limit` determinations. A `decision` is present only when
+authority rules become `limit` determinations. A `disposition` is present only when
 every gate holds:
 
 1. an authority definition exists on the program
@@ -612,13 +612,13 @@ every gate holds:
 3. no `limit` determination applied
 4. status is not `unrated`
 
-A technically-failed qualification therefore never yields a decision, even when an
+A technically-failed qualification therefore never yields a disposition, even when an
 authority definition exists and would otherwise fire cleanly.
 
-The decision is deterministic in global eligibility (`eligible → approved`,
+The disposition is deterministic in global eligibility (`eligible → approved`,
 `ineligible → denied`, `referral → submitted`), preserving the distinction between
 approved-with-conditions and denied — a scoped restriction can yield
-`status: 'conditional'` with `decision: 'approved'`.
+`status: 'conditional'` with `disposition: 'approved'`.
 
 ### Aggregate execution
 
@@ -674,7 +674,7 @@ carries either key is rejected with `ProgramError('RESERVED')` before qualificat
 Status is explicit policy, not an opaque severity reducer. It resolves in this order:
 
 1. global ineligible
-2. a fault on an input the answer needs → `incomplete`, with eligibility `referral` and no decision
+2. a fault on an input the answer needs → `incomplete`, with eligibility `referral` and no disposition
 3. global or scoped referral
 4. `ProgramDefinition.rating` is omitted (eligibility-only program) → `conditional` under an applied condition or scoped restriction, otherwise `eligible`, never `unrated`
 5. no successful rating, an authored rating with zero lines included → `unrated`
@@ -687,17 +687,17 @@ refusals, and any input a rule or a factor could not read. A later restriction s
 fails the run and asks nobody, and so does anything an authority could not read: write
 `and(outcome.rated equals true, outcome.total above 100)` so the read is only reached when it holds.
 
-### Decision
+### Disposition
 
-`Decision` is authority output:
+`Disposition` is authority output:
 
-| Eligibility  | Decision    |
+| Eligibility  | Disposition |
 | ------------ | ----------- |
 | `eligible`   | `approved`  |
 | `ineligible` | `denied`    |
 | `referral`   | `submitted` |
 
-No decision is emitted without an authority definition.
+No disposition is emitted without an authority definition.
 
 ### The door
 
@@ -787,7 +787,7 @@ conclusion field. Ruling message tokens are checked against that root shape. An 
 only the computed outcome projection or its own derived conclusions; subject fields and unknown
 outcome fields are refused at validation. The projection declares `id`, `eligibility`, `status`,
 `rated`, `total`, and `scopes` keyed by rating-line id. A declared field can still be absent at
-execution: `total` is absent when rating did not run, and an unread authority produces no decision.
+execution: `total` is absent when rating did not run, and an unread authority produces no disposition.
 
 `Program.validate` (`validateProgramDefinition`) checks:
 
@@ -969,7 +969,7 @@ const definition = buildProgramDefinition('standard', 'Standard', qualification,
 })
 ```
 
-A conditional result receives a `limit` determination and no decision.
+A conditional result receives a `limit` determination and no disposition.
 
 ### Aggregate qualification
 
@@ -1062,13 +1062,32 @@ const program = createProgram(definition, {
 		qualify: (result) => audit.qualification(result),
 		rate: (result) => audit.rating(result),
 		determine: (result) => audit.determination(result),
-		decide: (decision, result) => audit.decision(decision, result),
+		decide: (disposition, result) => audit.disposition(disposition, result),
 		execute: (result) => audit.program(result),
 		aggregate: (result) => audit.aggregate(result),
 	},
 	error: (error, event) => audit.listenerError(error, event),
 })
 ```
+
+## Migration: wording is interpret's, and dispositions
+
+The model-running sense of "decision" belongs to the packages that run models, so this package names
+an authority's outcome a disposition. Change each caller as follows:
+
+- Rename each export in the following table.
+- Read `disposition` where a `ProgramResult` gave `decision`. Rewrite the key of a stored result:
+  `programResultContract` refuses one that holds `decision`, and `isProgramResult` admits it with no
+  disposition.
+- Keep the `decide` event as it was. Its first argument is the disposition.
+
+| Before                  | After                      |
+| ----------------------- | -------------------------- |
+| `Decision`              | `Disposition`              |
+| `DECISIONS`             | `DISPOSITIONS`             |
+| `ELIGIBILITY_DECISIONS` | `ELIGIBILITY_DISPOSITIONS` |
+| `decideEligibility`     | `eligibilityToDisposition` |
+| `isDecision`            | `isDisposition`            |
 
 ## Tests
 
@@ -1085,16 +1104,16 @@ rates a globally ineligible, referred, or failed subject; rates only eligible sc
 and skips rating when no scope remains; passes the original subject to the rater;
 keeps the aggregate projection private to qualification; preserves nested
 qualification findings and rating worksheets; derives conditional, referral, and
-unrated status; runs authority last and omits the decision when a limit applies,
-status is `unrated`, or execution technically failed; maps eligibility to decision;
+unrated status; runs authority last and omits the disposition when a limit applies,
+status is `unrated`, or execution technically failed; maps eligibility to disposition;
 emits events in contract order; destroys only owned dependencies; rejects reserved
 subject keys and post-destroy calls; and never mutates definitions, subjects, or
 sibling results.
 
 The hardened suite additionally proves: an aggregate-gate evaluation error fails and
 surfaces on `AggregateResult`; a technically-failed qualification never yields a
-decision even with a clean authority; eligibility-only programs resolve status and
-decisions correctly, never call the rater, and still tally correctly in a batch;
+disposition even with a clean authority; eligibility-only programs resolve status and
+dispositions correctly, never call the rater, and still tally correctly in a batch;
 batch execution rejects a reserved-key subject before any work runs; an all-lines
 scoped-out subject resolves `unrated`; listener throws are isolated through each
 entity's `error` handler; `destroy`/`execute` reentrancy from within a listener, and
@@ -1173,7 +1192,7 @@ comments claim.
 8. Keep aggregate and outcome projections private.
 9. Preserve sibling results as nested values.
 10. Derive status explicitly, not through opaque precedence reduction.
-11. Treat decisions as authority output.
+11. Treat dispositions as authority output.
 12. Keep notices informational.
 13. Share dependencies deliberately and document ownership.
 14. Return fresh objects and defensive arrays.

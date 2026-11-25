@@ -21,7 +21,7 @@ import {
 } from '@orkestrel/qualifier'
 import { ratingDefinitionShape, ratingResultShape } from '@orkestrel/rater'
 import { CHECK_STATES, createLogicalDefinitionShape, fieldPathShape } from '@orkestrel/reason'
-import { DECISIONS, PROGRAM_EFFECTS, STATUSES } from './constants.js'
+import { DISPOSITIONS, PROGRAM_EFFECTS, STATUSES } from './constants.js'
 
 // A program definition and result as shapes, so they reach an LLM, a tool, and MCP as JSON Schema.
 // A result is shaped in its JSON projection, where a non-finite number is `null`.
@@ -88,7 +88,7 @@ export const programResultShape: ContractShape = objectShape({
 	name: stringShape(),
 	eligibility: literalShape(ELIGIBILITIES),
 	status: literalShape(STATUSES),
-	decision: optionalShape(literalShape(DECISIONS)),
+	disposition: optionalShape(literalShape(DISPOSITIONS)),
 	qualification: qualificationResultShape,
 	rating: optionalShape(ratingResultShape),
 	determinations: arrayShape(determinationShape),

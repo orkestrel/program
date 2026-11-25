@@ -1,4 +1,4 @@
-import type { Decision, ProgramEffect } from './types.js'
+import type { Disposition, ProgramEffect } from './types.js'
 import type { Eligibility } from '@orkestrel/qualifier'
 
 /**
@@ -20,14 +20,18 @@ export const STATUSES = Object.freeze([
 	'eligible',
 ] as const)
 
-/** Lists every {@link Decision} literal, the source the decision shape reads. */
-export const DECISIONS: readonly Decision[] = Object.freeze(['approved', 'denied', 'submitted'])
+/** Lists every {@link Disposition} literal, the source the disposition shape reads. */
+export const DISPOSITIONS: readonly Disposition[] = Object.freeze([
+	'approved',
+	'denied',
+	'submitted',
+])
 
 /** Lists every `ProgramEffect` literal, the source the determination shape reads. */
 export const PROGRAM_EFFECTS: readonly ProgramEffect[] = Object.freeze(['notice', 'limit'])
 
-/** Maps each global eligibility to its deterministic authority decision. */
-export const ELIGIBILITY_DECISIONS: Readonly<Record<Eligibility, Decision>> = Object.freeze({
+/** Maps each global eligibility to its deterministic authority disposition. */
+export const ELIGIBILITY_DISPOSITIONS: Readonly<Record<Eligibility, Disposition>> = Object.freeze({
 	eligible: 'approved',
 	ineligible: 'denied',
 	referral: 'submitted',

@@ -441,8 +441,8 @@ class ResultClass {
 		return Reflect.get(this.#record, 'eligible')
 	}
 
-	get decision(): unknown {
-		return Reflect.get(this.#record, 'decision')
+	get disposition(): unknown {
+		return Reflect.get(this.#record, 'disposition')
 	}
 
 	get qualification(): unknown {

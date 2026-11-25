@@ -21,8 +21,8 @@ import type {
 	AggregateInput,
 	AggregateProjection,
 	AggregateResult,
-	Decision,
 	Determination,
+	Disposition,
 	Notice,
 	NoticeInput,
 	ProgramDefinition,
@@ -69,7 +69,7 @@ import {
 	scanShapeConclusions,
 	scanShapeReads,
 } from '@orkestrel/reason'
-import { AGGREGATE_KEY, ELIGIBILITY_DECISIONS, OUTCOME_KEY, STATUSES } from './constants.js'
+import { AGGREGATE_KEY, ELIGIBILITY_DISPOSITIONS, OUTCOME_KEY, STATUSES } from './constants.js'
 import { ProgramError } from './errors.js'
 import { isProgramDefinition } from './validators.js'
 
@@ -201,21 +201,21 @@ export function deriveStatus(
 }
 
 /**
- * Maps a global {@link Eligibility} to its deterministic authority {@link Decision}.
+ * Maps a global {@link Eligibility} to its deterministic authority {@link Disposition}.
  *
  * @param eligibility - The global eligibility
- * @returns The matching decision
+ * @returns The matching disposition
  *
  * @example
  * ```ts
- * import { decideEligibility } from '@orkestrel/program'
+ * import { eligibilityToDisposition } from '@orkestrel/program'
  *
- * decideEligibility('eligible') // 'approved'
- * decideEligibility('referral') // 'submitted'
+ * eligibilityToDisposition('eligible') // 'approved'
+ * eligibilityToDisposition('referral') // 'submitted'
  * ```
  */
-export function decideEligibility(eligibility: Eligibility): Decision {
-	return ELIGIBILITY_DECISIONS[eligibility]
+export function eligibilityToDisposition(eligibility: Eligibility): Disposition {
+	return ELIGIBILITY_DISPOSITIONS[eligibility]
 }
 
 /**
@@ -224,7 +224,7 @@ export function decideEligibility(eligibility: Eligibility): Decision {
  *
  * @remarks
  * Notices are program output only — they never affect eligibility, status, line
- * selection, or the decision. Each message interpolates against the original
+ * selection, or the disposition. Each message interpolates against the original
  * subject.
  *
  * @param notices - The authored notices
@@ -342,7 +342,7 @@ export function buildOutcomeProjection(result: ProgramResult): Readonly<Record<s
  * ran) produced no errors — a valid ineligible or referral outcome still
  * succeeds. `trace` and `errors` accumulate the qualification's, the rating's, and the
  * authority's. `faults` names the inputs a question can be asked about, and `repairs` and
- * `defaulted` gather what every door accepted and filled. A `decision` is present only when
+ * `defaulted` gather what every door accepted and filled. A `disposition` is present only when
  * an authority ran (`options.authority`), the execution succeeded (`success`),
  * no `limit` determination applied, and status is not `unrated`.
  *
@@ -351,7 +351,7 @@ export function buildOutcomeProjection(result: ProgramResult): Readonly<Record<s
  * @param rating - The subject's rating result, when rating occurred
  * @param determinations - The program-scoped determinations (notices, then limits)
  * @param status - The already-derived status
- * @param options - Optional authority result driving the decision projection, and what the
+ * @param options - Optional authority result driving the disposition projection, and what the
  * program's own door admitted
  * @returns A fresh program result
  *
@@ -390,16 +390,16 @@ export function buildProgramResult(
 	const errors = !held && named.length === 0 ? ['The program failed and said nothing'] : named
 	const success = errors.length === 0
 	const limited = determinations.some((entry) => entry.effect === 'limit' && entry.state === 'met')
-	const decision =
+	const disposition =
 		authority !== undefined && success && !limited && status !== 'unrated'
-			? decideEligibility(qualification.eligibility)
+			? eligibilityToDisposition(qualification.eligibility)
 			: undefined
 	return {
 		id: definition.id,
 		name: definition.name,
 		eligibility: status === 'incomplete' ? 'referral' : qualification.eligibility,
 		status,
-		...(decision === undefined ? {} : { decision }),
+		...(disposition === undefined ? {} : { disposition }),
 		qualification,
 		...(rating === undefined ? {} : { rating }),
 		determinations,

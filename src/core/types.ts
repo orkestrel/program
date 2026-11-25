@@ -18,7 +18,7 @@ import type {
 import type { STATUSES } from './constants.js'
 
 /** Identifies a final authority outcome, derived from global eligibility. */
-export type Decision = 'approved' | 'denied' | 'submitted'
+export type Disposition = 'approved' | 'denied' | 'submitted'
 
 /**
  * Identifies the presentation and tally status derived from eligibility, conditions, and rating success.
@@ -26,7 +26,7 @@ export type Decision = 'approved' | 'denied' | 'submitted'
  * @remarks
  * `incomplete` means an input the answer needs is missing or unreadable: the door refused the
  * subject, or a rule or a factor could not read one. It carries eligibility `referral` and no
- * decision, and `faults` names what to ask for. `referral` stays what a rule refers.
+ * disposition, and `faults` names what to ask for. `referral` stays what a rule refers.
  */
 export type Status = (typeof STATUSES)[number]
 
@@ -72,7 +72,7 @@ export interface AggregateInput {
  * @remarks
  * `description` — a free-text summary. `notices` — authored unconditional
  * notices. `authority` — a logical definition evaluated per subject to derive
- * limit determinations and the decision. `aggregate` — batch aggregate fields,
+ * limit determinations and the disposition. `aggregate` — batch aggregate fields,
  * partition field, and gates. `metadata` — opaque caller data, copied fresh. `shape` —
  * the subject's shape, read at the door before anything else reads the subject.
  */
@@ -143,13 +143,13 @@ export interface Tally {
  * over the lines scoped eligibility left standing, through `@orkestrel/rater`.
  * `authority` (a logical definition) runs last, over the assembled result
  * extended with an outcome projection, to derive limit determinations and the
- * final decision. `shape` is the subject's shape, and a program is its one root: a batch reads
+ * final disposition. `shape` is the subject's shape, and a program is its one root: a batch reads
  * it per subject before anything is summed, and `qualification` and `rating` carry none of their
  * own. `authority` and an aggregate's `gates` keep theirs, because they read a projection. An
  * omitted `rating` authors an eligibility-only program — the
  * rater is never invoked, an eligible subject resolves to `'eligible'` (or
  * `'conditional'` under an applied condition or scoped restriction), status is
- * never `'unrated'`, and decisions remain reachable through `authority`. Program
+ * never `'unrated'`, and dispositions remain reachable through `authority`. Program
  * construction clones the definition and seals its plain-object graph. A `Map`,
  * `Set`, or `Date` reached through a reason `Check.value` is cloned, but its
  * contents remain mutable because the seal cannot reach its internal slots. A
@@ -192,7 +192,7 @@ export interface ProgramResult {
 	 * (qualification, rating when it ran, and authority all produced no errors),
 	 * no `limit` determination applied, and status is not `unrated`.
 	 */
-	readonly decision?: Decision
+	readonly disposition?: Disposition
 	readonly qualification: QualificationResult
 	readonly rating?: RatingResult
 	readonly determinations: readonly Determination[]
@@ -235,14 +235,14 @@ export interface AggregateResult {
  *
  * @remarks
  * `rate` fires only when at least one line was selected. `determine` fires once
- * per notice, then once per applied limit. `decide` fires only when a decision
+ * per notice, then once per applied limit. `decide` fires only when a disposition
  * was reached.
  */
 export type ProgramEventMap = {
 	readonly qualify: readonly [result: QualificationResult]
 	readonly rate: readonly [result: RatingResult]
 	readonly determine: readonly [result: Determination]
-	readonly decide: readonly [decision: Decision, result: ProgramResult]
+	readonly decide: readonly [disposition: Disposition, result: ProgramResult]
 	readonly execute: readonly [result: ProgramResult]
 	readonly aggregate: readonly [result: AggregateResult]
 	readonly destroy: readonly []
@@ -328,11 +328,11 @@ export interface ProgramInterface {
 	 * or failed subject never reaches the rater, and a scoped ineligibility removes
 	 * only its line before the first rating call. The rater always receives the
 	 * original subject. Notices, status, optional authority, and the optional
-	 * decision follow, in that order.
+	 * disposition follow, in that order.
 	 *
 	 * @param subject - The subject to execute
 	 * @returns A fresh program result carrying the nested qualification and rating
-	 * evidence, determinations, status, and optional decision
+	 * evidence, determinations, status, and optional disposition
 	 * @throws {@link ProgramError} Thrown when the program has been destroyed
 	 * (`'DESTROYED'`).
 	 * @throws {@link ProgramError} Thrown when the subject is not a record, or when a

@@ -9,8 +9,8 @@ import {
 	isAggregateDefinition,
 	isAggregateGroup,
 	isAggregateResult,
-	isDecision,
 	isDetermination,
+	isDisposition,
 	isNotice,
 	isProgramDefinition,
 	isProgramEffect,
@@ -35,30 +35,30 @@ import { createHostileValues } from '@orkestrel/test'
 import { createAtom, createLogicalDefinition, createRule } from '@orkestrel/reason'
 
 describe('validators', () => {
-	describe('isDecision', () => {
-		it('accepts every decision literal', () => {
-			expect(isDecision('approved')).toBe(true)
-			expect(isDecision('denied')).toBe(true)
-			expect(isDecision('submitted')).toBe(true)
+	describe('isDisposition', () => {
+		it('accepts every disposition literal', () => {
+			expect(isDisposition('approved')).toBe(true)
+			expect(isDisposition('denied')).toBe(true)
+			expect(isDisposition('submitted')).toBe(true)
 		})
 
-		it('rejects non-decision values', () => {
-			expect(isDecision('eligible')).toBe(false)
-			expect(isDecision(null)).toBe(false)
-			expect(isDecision(1)).toBe(false)
+		it('rejects non-disposition values', () => {
+			expect(isDisposition('eligible')).toBe(false)
+			expect(isDisposition(null)).toBe(false)
+			expect(isDisposition(1)).toBe(false)
 		})
 
 		it('never throws on adversarial input', () => {
 			const cycle: Record<string, unknown> = {}
 			cycle.self = cycle
-			expect(() => isDecision(cycle)).not.toThrow()
-			expect(isDecision(cycle)).toBe(false)
+			expect(() => isDisposition(cycle)).not.toThrow()
+			expect(isDisposition(cycle)).toBe(false)
 
 			const deep = { level: 0, nested: buildProgramDepth(200, true) }
-			expect(isDecision(deep)).toBe(false)
+			expect(isDisposition(deep)).toBe(false)
 
 			const hostile = Object.create({ approved: true })
-			expect(isDecision(hostile)).toBe(false)
+			expect(isDisposition(hostile)).toBe(false)
 		})
 	})
 
@@ -382,7 +382,7 @@ describe('validators', () => {
 			const result = program.execute(eligibleSubject)
 			expect(result.rating?.lines.length).toBeGreaterThan(0)
 			expect(result.determinations).toHaveLength(1)
-			expect(result.decision).toBe('approved')
+			expect(result.disposition).toBe('approved')
 			expect(isProgramResult(result)).toBe(true)
 			expect(isProgramResult({ ...result, extra: true })).toBe(true)
 			expect(isProgramResult(createResultClass(result))).toBe(true)
@@ -392,12 +392,12 @@ describe('validators', () => {
 		it('accepts absent-or-undefined optionals and refuses every malformed member', () => {
 			const program = createProgram(standardProgramDefinition)
 			const result = program.execute(eligibleSubject)
-			expect(isProgramResult({ ...result, decision: undefined, rating: undefined })).toBe(true)
+			expect(isProgramResult({ ...result, disposition: undefined, rating: undefined })).toBe(true)
 			expect(isProgramResult({ ...result, id: 1 })).toBe(false)
 			expect(isProgramResult({ ...result, name: 1 })).toBe(false)
 			expect(isProgramResult({ ...result, eligibility: 'approved' })).toBe(false)
 			expect(isProgramResult({ ...result, status: 'approved' })).toBe(false)
-			expect(isProgramResult({ ...result, decision: 'eligible' })).toBe(false)
+			expect(isProgramResult({ ...result, disposition: 'eligible' })).toBe(false)
 			expect(isProgramResult({ ...result, qualification: {} })).toBe(false)
 			expect(isProgramResult({ ...result, rating: {} })).toBe(false)
 			expect(isProgramResult({ ...result, determinations: [{}] })).toBe(false)
