@@ -30,6 +30,7 @@ import {
 import { createQualificationDefinition, createQualifier, createRuling } from '@orkestrel/qualifier'
 import { buildLineDefinition, buildRatingDefinition, createRater } from '@orkestrel/rater'
 import {
+	buildRefusedResult,
 	createAtom,
 	createCheck,
 	createFieldFactor,
@@ -45,8 +46,8 @@ import {
 	PROJECTION_NODE_LIMIT,
 } from '@orkestrel/reason'
 import type { QualificationResult } from '@orkestrel/qualifier'
-import type { RatingResult } from '@orkestrel/rater'
-import type { LogicalResult, Subject } from '@orkestrel/reason'
+import type { LineResult, RatingResult } from '@orkestrel/rater'
+import type { LogicalResult, ReasonRefusal, Subject } from '@orkestrel/reason'
 import { captureError, createRecorder } from '@orkestrel/test'
 import {
 	ProgramEventCursor,
@@ -168,6 +169,31 @@ describe('Program', () => {
 				message: 'Aggregate gates returned invalid logical result',
 			})
 			program.destroy()
+			engine.destroy()
+		})
+
+		it('contains an authority or gate answer of another reasoning as MISMATCH', () => {
+			const engine = createFixedEngine(
+				buildRefusedResult(createQuantitativeDefinition('rate', 'Rate', []), {
+					faults: [],
+					refusals: [{ cause: 'definition' }],
+				}),
+			)
+			const authority = createProgram(brokenAuthorityProgramDefinition, { engine, validate: false })
+			expect(captureError(() => authority.execute({ id: 'a' }))).toMatchObject({
+				code: 'MISMATCH',
+				context: brokenAuthorityProgramDefinition.authority?.id,
+			})
+			authority.destroy()
+			const gates = createProgram(brokenAggregateGateProgramDefinition, {
+				engine,
+				validate: false,
+			})
+			expect(captureError(() => gates.execute([{ id: 'a' }]))).toMatchObject({
+				code: 'MISMATCH',
+				context: brokenAggregateGateProgramDefinition.aggregate?.gates?.id,
+			})
+			gates.destroy()
 			engine.destroy()
 		})
 
@@ -1690,7 +1716,11 @@ describe('Program — what validate refuses', () => {
 
 describe('Program — what a borrowed part says', () => {
 	const eligible = buildQualificationAnswer(standardQualification)
-	const license = { cause: 'malformed', path: ['qualification', 'gates'], rule: 'licensed' }
+	const license: ReasonRefusal = {
+		cause: 'malformed',
+		path: ['qualification', 'gates'],
+		rule: 'licensed',
+	}
 	const authored = buildProgramDefinition(
 		'p',
 		'P',
@@ -2006,6 +2036,146 @@ describe('Program — what a borrowed part says', () => {
 		program.destroy()
 		engine.destroy()
 		qualifier.destroy()
+	})
+
+	describe('an id an answer lists twice is malformed, whatever the entries hold', () => {
+		const spare = createQuantitativeDefinition('cap', 'Cap', [
+			createFactorGroup('limit', 'sum', [createStaticFactor('base', 1)]),
+		])
+		const capped = createQualificationDefinition(
+			'capped',
+			'Capped',
+			[spare, ...standardQualification.passes],
+			{ rulings: [createRuling('license', 'gates', 'licensed', 'restriction')] },
+		)
+		const answer = buildQualificationAnswer(capped)
+
+		it.each<[string, QualificationResult, ReasonRefusal]>([
+			[
+				'a finding, identical',
+				{ ...answer, findings: [...answer.findings, ...answer.findings] },
+				license,
+			],
+			[
+				'a finding, contradicting',
+				{
+					...answer,
+					findings: [
+						...answer.findings,
+						...answer.findings.map((entry) => ({ ...entry, state: 'met' as const })),
+					],
+				},
+				license,
+			],
+			[
+				'a derivation, identical',
+				{ ...answer, derivations: [...answer.derivations, ...answer.derivations] },
+				{ cause: 'malformed', path: ['qualification', 'cap'] },
+			],
+			[
+				'a derivation, contradicting',
+				{
+					...answer,
+					derivations: [
+						...answer.derivations,
+						...answer.derivations.map((entry) => ({ ...entry, value: 9 })),
+					],
+				},
+				{ cause: 'malformed', path: ['qualification', 'cap'] },
+			],
+		])('%s', (_name, resolved, refusal) => {
+			const qualifier = createFixedQualifier(resolved)
+			const program = createProgram(
+				buildProgramDefinition('p', 'P', capped, undefined, { authority: cleanAuthority }),
+				{ qualifier, validate: false },
+			)
+			const result = requireVerdict(program.execute({ id: 'a' }))
+			expect(result.refusals).toEqual([refusal])
+			expect(result.qualification.success).toBe(false)
+			expect(result.disposition).toBeUndefined()
+			program.destroy()
+			qualifier.destroy()
+		})
+
+		const [group] = rated.worksheet.groups
+		const groups = group === undefined ? [] : [group]
+		const twice = groups.map((entry) => ({
+			...entry,
+			factors: [...entry.factors, ...entry.factors],
+		}))
+		const apart = groups.map((entry) => ({
+			...entry,
+			factors: [...entry.factors, ...entry.factors.map((factor) => ({ ...factor, value: 9 }))],
+		}))
+		const base: ReasonRefusal = { cause: 'malformed', path: ['rating', 'base'] }
+
+		it.each<[string, readonly LineResult[], ReasonRefusal]>([
+			['a line, identical', [rated, rated], base],
+			['a line, contradicting', [rated, { ...rated, amount: 9 }], base],
+			[
+				'a group, identical',
+				[buildLineAnswer(baseLine, { groups: [...groups, ...groups] })],
+				{ ...base, group: 'amount' },
+			],
+			[
+				'a group, contradicting',
+				[
+					buildLineAnswer(baseLine, {
+						groups: [...groups, ...groups.map((entry) => ({ ...entry, applied: false, value: 9 }))],
+					}),
+				],
+				{ ...base, group: 'amount' },
+			],
+			[
+				'a factor, identical',
+				[buildLineAnswer(baseLine, { groups: twice })],
+				{ ...base, group: 'amount', factor: 'minimum' },
+			],
+			[
+				'a factor, contradicting',
+				[buildLineAnswer(baseLine, { groups: apart })],
+				{ ...base, group: 'amount', factor: 'minimum' },
+			],
+		])('%s', (_name, lines, refusal) => {
+			const rater = createFixedRater(buildRatingResult({ lines, total: 1 }))
+			const program = createProgram(buildAuthorityProgram(cleanAuthority), {
+				rater,
+				validate: false,
+			})
+			const result = requireVerdict(program.execute(eligibleSubject))
+			expect(result.refusals).toEqual([refusal])
+			expect(result.rating?.success).toBe(false)
+			expect(result.disposition).toBeUndefined()
+			program.destroy()
+			rater.destroy()
+		})
+
+		it.each<[string, 'met' | 'unmet']>([
+			['a rule, identical', 'unmet'],
+			['a rule, contradicting', 'met'],
+		])("%s, an authority's and a gate's", (_name, state) => {
+			const qualifier = createFixedQualifier(eligible)
+			const engine = createFixedEngine(
+				buildLogicalAnswer(cleanAuthority, { rules: [never, { ...never, state }] }),
+			)
+			const program = createProgram(authored, { qualifier, engine, validate: false })
+			const result = requireVerdict(program.execute({ id: 'a' }))
+			expect(result.refusals).toEqual([{ ...malformed, rule: 'never' }])
+			expect(result.disposition).toBeUndefined()
+			program.destroy()
+			const gated = createProgram(
+				buildProgramDefinition('g', 'G', standardQualification, undefined, {
+					aggregate: buildAggregateDefinition([], { gates: cleanAuthority }),
+				}),
+				{ qualifier, engine, validate: false },
+			)
+			expect(requireVerdict(gated.execute([{ id: 'a' }])).refusals).toEqual([
+				{ cause: 'malformed', path: ['aggregate'], rule: 'never' },
+			])
+			gated.destroy()
+			engine.destroy()
+			qualifier.destroy()
+		})
 	})
 
 	it('reads each member of each answer once, at every depth', () => {

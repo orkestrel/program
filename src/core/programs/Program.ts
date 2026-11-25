@@ -23,7 +23,7 @@ import type {
 } from '../types.js'
 import { Emitter } from '@orkestrel/emitter'
 import { attempt, errorToMessage, isArray, isObject } from '@orkestrel/contract'
-import { createQualifier } from '@orkestrel/qualifier'
+import { cloneReasonResult, createQualifier } from '@orkestrel/qualifier'
 import { createRater } from '@orkestrel/rater'
 import {
 	createLogicalReasoner,
@@ -31,7 +31,7 @@ import {
 	createReason,
 	createSubjectDoor,
 } from '@orkestrel/reason'
-import { cloneLogicalResult, cloneQualificationResult, cloneRatingResult } from '../cloners.js'
+import { cloneQualificationResult, cloneRatingResult } from '../cloners.js'
 import { DEFAULT_PROGRAM_VALIDATE, OUTCOME_KEY } from '../constants.js'
 import { ProgramError } from '../errors.js'
 import {
@@ -387,10 +387,10 @@ export class Program implements ProgramInterface {
 		}
 
 		const outcome = { [OUTCOME_KEY]: buildOutcomeProjection(initial) }
-		const resolved = cloneLogicalResult(
+		const resolved = cloneReasonResult(
 			this.#read(authority.id, () => this.#engine.reason(outcome, authority)),
 		)
-		if (resolved === undefined) {
+		if (resolved?.reasoning !== 'logical') {
 			throw new ProgramError('MISMATCH', 'Authority returned invalid logical result', authority.id)
 		}
 
@@ -468,10 +468,10 @@ export class Program implements ProgramInterface {
 		if (gates === undefined) return { determinations: [] }
 
 		const record = buildAggregateRecord(count, sums, groups)
-		const resolved = cloneLogicalResult(
+		const resolved = cloneReasonResult(
 			this.#read(gates.id, () => this.#engine.reason(record, gates)),
 		)
-		if (resolved === undefined) {
+		if (resolved?.reasoning !== 'logical') {
 			throw new ProgramError(
 				'MISMATCH',
 				'Aggregate gates returned invalid logical result',

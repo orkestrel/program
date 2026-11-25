@@ -1704,6 +1704,20 @@ export function buildFactorProgram(factors: readonly Factor[]): ProgramDefinitio
 	)
 }
 
+/** Builds a program that rates one line of a group that runs and one that is disabled. */
+export function buildGroupedProgram(): ProgramDefinition {
+	const rate = createQuantitativeDefinition('rate', 'Rate', [
+		createFactorGroup('drivers', 'sum', [createStaticFactor('flat', 5)]),
+		createFactorGroup('spare', 'sum', [createStaticFactor('other', 7)], { enabled: false }),
+	])
+	return buildProgramDefinition(
+		'grouped',
+		'Grouped program',
+		zeroPassQualification,
+		buildRatingDefinition('rating', 'Rating', [buildLineDefinition('line', 'Line', rate)]),
+	)
+}
+
 /** Builds a rule concluding `adult` from the outcome's eligibility, and one that reads `adult`. */
 export function buildAdultRules(operator: 'above' | 'equals', value: unknown): readonly Rule[] {
 	return [
@@ -1826,6 +1840,7 @@ export const PASSED_PROGRAMS: ReadonlyArray<() => OwnedProgramRun> = Object.free
 			}),
 		),
 	() => runProgram(batchSubjects, buildGateProgram([AGGREGATE_KEY, 'sums', 'amount'])),
+	() => runProgram({ id: 'risk' }, buildGroupedProgram()),
 ])
 
 /** Holds a run that reads an input it cannot: at the door, in a pass, and in a line, single and batch. */

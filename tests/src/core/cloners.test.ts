@@ -1,19 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import {
-	cloneLogicalResult,
 	cloneQualificationResult,
 	cloneRatingResult,
 	copyCheck,
-	copyEntries,
+	copyFault,
 	copyGroup,
 	copyLine,
-	copyMembers,
 	copyRecord,
 	copyRefusal,
 } from '@src/core'
 import { createQualifier, isQualificationResult } from '@orkestrel/qualifier'
 import { createRater, isRatingResult } from '@orkestrel/rater'
-import { createCheck, isLogicalResult, REASON_REFUSAL_CAUSES } from '@orkestrel/reason'
+import { createCheck, REASON_REFUSAL_CAUSES } from '@orkestrel/reason'
 import { createHostileValues } from '@orkestrel/test'
 import {
 	REFUSED_PROGRAMS,
@@ -21,51 +19,27 @@ import {
 	PASSED_PROGRAMS,
 	baseLine,
 	buildLineAnswer,
-	buildLogicalAnswer,
 	buildQualificationAnswer,
 	buildRatingResult,
-	cleanAuthority,
-	concludeCase,
-	conditionalAuthority,
 	createResultClass,
 	eligibleSubject,
 	standardQualification,
 	standardRating,
 } from '../../setup.js'
 
-describe('copyEntries', () => {
-	it('copies a list, each entry through the copy given', () => {
-		const list = ['a', 'b']
-		expect(copyEntries(list)).toEqual(list)
-		expect(copyEntries(list)).not.toBe(list)
-		expect(copyEntries([1, 2], (entry) => [entry])).toEqual([[1], [2]])
-		expect(copyEntries([])).toEqual([])
+describe('copyFault', () => {
+	it('copies a plain record whole, its hidden member and its symbol among the rest', () => {
+		const fault = { reason: 'type', path: ['a'], expected: ['b'], received: 'c' }
+		expect(copyFault(fault)).toEqual(fault)
+		expect(Reflect.get(Object(copyFault(fault)), 'path')).not.toBe(fault.path)
+		const key = Symbol('key')
+		const hidden = Object.defineProperty({ reason: 'hidden', [key]: 1 }, 'note', { value: 2 })
+		expect(Reflect.ownKeys(Object(copyFault(hidden)))).toEqual(['reason', 'note', key])
 	})
 
-	it('gives what is no list as it is', () => {
-		for (const value of ['a', undefined, null, { length: 1 }])
-			expect(copyEntries(value)).toBe(value)
-	})
-})
-
-describe('copyMembers', () => {
-	it('reads each named member that is there, through its copy where it has one', () => {
-		const value = { a: [1], b: undefined, c: 3 }
-		const copied = copyMembers(value, ['a', 'b', 'gone'], { a: (member) => copyEntries(member) })
-		expect(copied).toEqual({ a: [1], b: undefined })
-		expect(Object.keys(Object(copied))).toEqual(['a', 'b'])
-		expect(Reflect.get(Object(copied), 'a')).not.toBe(value.a)
-	})
-
-	it('reads an accessor of a class', () => {
-		const value = createResultClass({ id: 'x' })
-		expect(copyMembers(value, ['id'])).toEqual({ id: 'x' })
-	})
-
-	it('gives what has no members as it is', () => {
-		const list = [1]
-		expect(copyMembers(list, ['0'])).toBe(list)
-		for (const value of ['a', 1, undefined, null]) expect(copyMembers(value, ['a'])).toBe(value)
+	it('gives what is no plain record as it is', () => {
+		const instance = createResultClass({ id: 'x' })
+		for (const value of [instance, [1], 'a', undefined, null]) expect(copyFault(value)).toBe(value)
 	})
 })
 
@@ -134,9 +108,6 @@ describe('the results', () => {
 		const rated = rater.rate(standardRating, eligibleSubject)
 		expect(cloneRatingResult(rated)).toEqual(rated)
 		rater.destroy()
-		const concluded = concludeCase({ outcome: { status: 'conditional' } }, conditionalAuthority)
-		expect(concluded.rules[0]?.checks).toHaveLength(1)
-		expect(cloneLogicalResult(concluded)).toEqual(concluded)
 	})
 
 	it('own a class instance, and drop a member the contract does not name', () => {
@@ -144,11 +115,14 @@ describe('the results', () => {
 		expect(cloneQualificationResult({ ...answer, extra: 1 })).toEqual(answer)
 		const rating = buildRatingResult({ lines: [buildLineAnswer(baseLine)], total: 1 })
 		expect(cloneRatingResult({ ...rating, extra: 1 })).toEqual(rating)
-		const logical = buildLogicalAnswer(cleanAuthority)
-		expect(cloneLogicalResult({ ...logical, extra: 1 })).toEqual(logical)
 	})
 
+	const fault = { reason: 'extra', path: ['x'] }
+
 	it.each<[string, Record<string, unknown>]>([
+		['a fault with a symbol', { faults: [{ ...fault, [Symbol('key')]: 1 }] }],
+		['a fault with a hidden member', { faults: [Object.defineProperty({ ...fault }, 'y', {})] }],
+		['a repair that is a class instance', { repairs: [Object.assign(Object.create({}), fault)] }],
 		['no verdict', { success: undefined }],
 		['refusals that are no list', { refusals: 'none' }],
 		['a refusal of no cause', { refusals: [{}] }],
@@ -162,9 +136,6 @@ describe('the results', () => {
 		const rating = { ...buildRatingResult(), ...overrides }
 		expect(isRatingResult(rating)).toBe(false)
 		expect(cloneRatingResult(rating)).toBeUndefined()
-		const logical = { ...buildLogicalAnswer(cleanAuthority), ...overrides }
-		expect(isLogicalResult(logical)).toBe(false)
-		expect(cloneLogicalResult(logical)).toBeUndefined()
 	})
 
 	it('refuse every value that is no answer, without throwing', () => {
@@ -173,7 +144,6 @@ describe('the results', () => {
 		for (const value of [...createHostileValues(), revocable.proxy, undefined, null, 'x', []]) {
 			expect(cloneQualificationResult(value)).toBeUndefined()
 			expect(cloneRatingResult(value)).toBeUndefined()
-			expect(cloneLogicalResult(value)).toBeUndefined()
 		}
 	})
 })

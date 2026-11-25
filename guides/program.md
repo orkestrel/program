@@ -392,18 +392,21 @@ owns, and derives its verdict and everything it carries from that copy. An `actu
 and a slot's value are kept as they are, and a member the contract does not name is left out. An answer
 whose copy fails its guard is `ProgramError('MISMATCH')`.
 
-| Name                       | Kind     | Signature                                                                                                                  | Summary                                                                                          |
-| -------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `cloneQualificationResult` | function | `(value: unknown) => QualificationResult \| undefined`                                                                     | Copies a qualifier's answer into one the program owns, reading each published member once.       |
-| `cloneRatingResult`        | function | `(value: unknown) => RatingResult \| undefined`                                                                            | Copies a rater's answer into one the program owns, reading each published member once.           |
-| `cloneLogicalResult`       | function | `(value: unknown) => LogicalResult \| undefined`                                                                           | Copies an engine's logical answer into one the program owns, reading each published member once. |
-| `copyLine`                 | function | `(value: unknown) => unknown`                                                                                              | Copies one rated line with its worksheet, each `actual` kept as it is.                           |
-| `copyGroup`                | function | `(value: unknown) => unknown`                                                                                              | Copies one worksheet group with its factors, each `actual` kept as it is.                        |
-| `copyCheck`                | function | `(value: unknown) => unknown`                                                                                              | Copies a check result, its `actual` and its expected value kept as they are.                     |
-| `copyRefusal`              | function | `(value: unknown) => unknown`                                                                                              | Copies a refusal, its `actual` kept as it is.                                                    |
-| `copyRecord`               | function | `(value: unknown) => unknown`                                                                                              | Copies a plain record, reading each own member once and copying each list it holds.              |
-| `copyMembers`              | function | `(value: unknown, members: readonly string[], copies?: Readonly<Record<string, (member: unknown) => unknown>>) => unknown` | Copies the named members of a record or a class instance, reading each once.                     |
-| `copyEntries`              | function | `(value: unknown, copy?: (entry: unknown) => unknown) => unknown`                                                          | Copies a list, reading each entry once.                                                          |
+An authority's and a gate's answer is copied by `cloneReasonResult` of `@orkestrel/qualifier`, which
+owns every member a verdict rests on and leaves the entries of `repairs` and `defaulted` to the guard;
+the program carries neither from a logical answer. `cloneList` and `cloneMembers` of that package make
+the copies the following functions compose.
+
+| Name                       | Kind     | Signature                                              | Summary                                                                                    |
+| -------------------------- | -------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
+| `cloneQualificationResult` | function | `(value: unknown) => QualificationResult \| undefined` | Copies a qualifier's answer into one the program owns, reading each published member once. |
+| `cloneRatingResult`        | function | `(value: unknown) => RatingResult \| undefined`        | Copies a rater's answer into one the program owns, reading each published member once.     |
+| `copyLine`                 | function | `(value: unknown) => unknown`                          | Copies one rated line with its worksheet, each `actual` kept as it is.                     |
+| `copyGroup`                | function | `(value: unknown) => unknown`                          | Copies one worksheet group with its factors, each `actual` kept as it is.                  |
+| `copyCheck`                | function | `(value: unknown) => unknown`                          | Copies a check result, its `actual` and its expected value kept as they are.               |
+| `copyRefusal`              | function | `(value: unknown) => unknown`                          | Copies a refusal, its `actual` kept as it is.                                              |
+| `copyFault`                | function | `(value: unknown) => unknown`                          | Copies a fault, which is a plain record of its declared members alone.                     |
+| `copyRecord`               | function | `(value: unknown) => unknown`                          | Copies a record's own members, reading each once and copying each list they hold.          |
 
 ### Factories
 
@@ -790,7 +793,8 @@ input is in `faults` and nowhere else. The program gives these causes itself:
 - `malformed` — a part's success contradicts its own answer or its definition: it stands beside a
   refusal, a fault, a rule left unread, a derivation or a line that failed, or a value or a total that
   is not finite; or it omits a ruling or a quantitative pass, an enabled rule, a line, or an enabled
-  group or factor, each named by its id; or it answers a line it was not asked for. So is an
+  group or factor, each named by its id; or it answers a line it was not asked for; or it lists one id
+  twice among its rules, findings, derivations, lines, groups, or factors, whatever the entries hold. So is an
   authority's or a gate's `met` rule the definition does not hold, which would otherwise be a limit
   lost in silence.
 
@@ -1201,8 +1205,8 @@ outcome a disposition. Change each caller as follows:
   `message` through `isDetermination`, `isProgramResult`, `isAggregateResult`, `determinationShape`,
   `programResultShape`, `aggregateResultShape`, `programResultContract`, and `aggregateResultContract`.
   A stored result of an earlier release fails each.
-- Expect a part whose success contradicts its answer, or omits a rule, a group, or a line of its
-  definition, to refuse as `malformed`, and an authority's `met` rule that its definition does not hold
+- Expect a part whose success contradicts its answer, omits a rule, a group, or a line of its
+  definition, or lists one id twice, to refuse as `malformed`, and an authority's `met` rule that its definition does not hold
   to refuse with its `rule`. Earlier releases dropped that rule and could approve.
 - Expect `result.qualification` and `result.rating`, and what the `qualify` and `rate` events carry, to
   be the program's own settled copies. An injected part's own object, and a member its contract does

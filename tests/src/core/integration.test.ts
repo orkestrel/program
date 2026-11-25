@@ -20,6 +20,11 @@ import {
 	REFUSED_PROGRAMS,
 	UNREAD_PROGRAMS,
 	buildCarrierProgram,
+	buildGroupedProgram,
+	buildLineAnswer,
+	buildRatingResult,
+	createFixedEngine,
+	createFixedRater,
 	createRecordingRater,
 	createRecordingEngine,
 	eligibleSubject,
@@ -28,6 +33,7 @@ import {
 	ineligibleSubject,
 	referralProgramDefinition,
 	referralSubject,
+	runProgram,
 	scanOwnedTexts,
 	scopedProgramDefinition,
 	standardProgramDefinition,
@@ -173,6 +179,74 @@ describe('integration', () => {
 			expect(denied.rating).toBeUndefined()
 			expect(denied.disposition).toBe('denied')
 			program.destroy()
+		})
+	})
+
+	describe('a worksheet group the engine gave no answer for', () => {
+		it('holds no value through a run that rates without it, and crosses', () => {
+			const { result } = runProgram({ id: 'risk' }, buildGroupedProgram())
+			if ('subjects' in result) throw new Error('Expected a single result')
+			expect(result.success).toBe(true)
+			expect(result.status).toBe('eligible')
+			expect(result.rating?.total).toBe(5)
+			const groups = result.rating?.lines[0]?.worksheet.groups ?? []
+			expect(groups.map(({ id, value }) => [id, value])).toEqual([
+				['drivers', 5],
+				['spare', undefined],
+			])
+			expect(Object.hasOwn(groups[1] ?? {}, 'value')).toBe(false)
+			expect(isProgramResult(result)).toBe(true)
+			expect(programResultContract.audit(projectProgramResult(result))).toEqual([])
+		})
+
+		it('holds no value where an engine omits it, and refuses with its id', () => {
+			const definition = buildGroupedProgram()
+			const rate = definition.rating?.lines[0]?.rate
+			if (rate === undefined) throw new Error('The grouped program declares a line')
+			const engine = createFixedEngine({
+				reasoning: 'quantitative',
+				value: 5,
+				groups: [],
+				count: 0,
+				success: true,
+				trace: [],
+				refusals: [],
+				faults: [],
+				repairs: [],
+				defaulted: [],
+			})
+			const { result } = runProgram({ id: 'risk' }, definition, { engine })
+			if ('subjects' in result) throw new Error('Expected a single result')
+			expect(result.refusals).toEqual([
+				{ cause: 'malformed', path: ['rating', 'line'], group: 'drivers' },
+			])
+			const line = result.rating?.lines[0]
+			expect(line?.worksheet.success).toBe(false)
+			expect(line?.amount).toBeUndefined()
+			expect(line?.worksheet.groups.map((group) => Object.hasOwn(group, 'value'))).toEqual([
+				false,
+				false,
+			])
+			expect(isProgramResult(result)).toBe(true)
+			expect(programResultContract.audit(projectProgramResult(result))).toEqual([])
+			engine.destroy()
+		})
+
+		it('holds no value through a borrowed rater', () => {
+			const definition = buildGroupedProgram()
+			const line = definition.rating?.lines[0]
+			if (line === undefined) throw new Error('The grouped program declares a line')
+			const answer = buildLineAnswer(line)
+			const groups = answer.worksheet.groups.map(({ value: _value, ...group }) => group)
+			const rater = createFixedRater(
+				buildRatingResult({ lines: [buildLineAnswer(line, { groups })], total: 1 }),
+			)
+			const { result } = runProgram({ id: 'risk' }, definition, { rater })
+			if ('subjects' in result) throw new Error('Expected a single result')
+			expect(result.success).toBe(true)
+			expect(result.rating?.lines[0]?.worksheet.groups).toStrictEqual(groups)
+			expect(programResultContract.audit(projectProgramResult(result))).toEqual([])
+			rater.destroy()
 		})
 	})
 

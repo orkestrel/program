@@ -495,9 +495,10 @@ export function collectAddedRefusals(
  * @remarks
  * Beside what {@link settleVerdict} reads, a derivation that succeeds at a value that is not finite
  * is `malformed`, with the value as `actual`. A success gains what each failed derivation
- * contradicts, and is `malformed` for each finding left unread and each ruling and quantitative pass
- * it omits, under the pass and with the `rule`. A pass after the one whose unscoped restriction is met never ran, so it
- * omits nothing. A failure that claims `eligible` reads `referral`.
+ * contradicts, and is `malformed` for each finding left unread, each ruling and quantitative pass it
+ * omits, and each finding or derivation id it repeats, under the pass and with the `rule`. A pass
+ * after the one whose unscoped restriction is met never ran, so it omits nothing. A failure that
+ * claims `eligible` reads `referral`.
  *
  * @param result - The qualification result
  * @param definition - The qualification definition it answered
@@ -542,11 +543,23 @@ export function settleQualification(
 	const unread = result.findings
 		.filter(({ state }) => state === 'unread')
 		.map(({ pass, rule }) => ({ path: [pass], rule }))
+	const repeated = [
+		...findDuplicates(derivations).map((id) => ({ path: [id] })),
+		...findDuplicates(result.findings).flatMap((id) =>
+			result.findings
+				.filter((finding) => finding.id === id)
+				.slice(0, 1)
+				.map(({ pass, rule }) => ({ path: [pass], rule })),
+		),
+	]
 	const settled = settleVerdict(changed ? { ...result, derivations } : result, [
 		...result.derivations.flatMap((before, index) =>
 			collectAddedRefusals(before.id, before, derivations[index] ?? before),
 		),
-		...[...unread, ...omitted].map((held): ReasonRefusal => ({ cause: 'malformed', ...held })),
+		...[...unread, ...omitted, ...repeated].map((held): ReasonRefusal => ({
+			cause: 'malformed',
+			...held,
+		})),
 	])
 	if (settled.success || settled.eligibility !== 'eligible') return settled
 	return { ...settled, eligibility: 'referral' }
@@ -558,9 +571,10 @@ export function settleQualification(
  * @remarks
  * Beside what {@link settleVerdict} reads, a worksheet that succeeds at a value that is not finite
  * is `malformed`, with the value as `actual`, and so is one for each enabled group and factor of its
- * line it omits. A success gains what each failed line contradicts, and is `malformed` for each line
- * it omits or was not asked for, and at a total that is not finite, with the total as `actual`. A
- * line that failed holds no `amount`, and a rating that failed no `total`.
+ * line it omits, and each group and factor id it repeats. A success gains what each failed line
+ * contradicts, and is `malformed` for each line it omits, repeats, or was not asked for, and at a
+ * total that is not finite, with the total as `actual`. A line that failed holds no `amount`, and a
+ * rating that failed no `total`.
  *
  * @param result - The rating result
  * @param lines - The lines the rater was asked to rate
@@ -589,9 +603,18 @@ export function settleRating(result: RatingResult, lines: readonly LineDefinitio
 					.map(({ id }) => ({ group: group.id, factor: id }))
 			})
 		const { value } = line.worksheet
+		const repeated = [
+			...findDuplicates(line.worksheet.groups).map((group) => ({ group })),
+			...line.worksheet.groups.flatMap((group) =>
+				findDuplicates(group.factors).map((factor) => ({ group: group.id, factor })),
+			),
+		]
 		const worksheet = settleVerdict(line.worksheet, [
 			...(isFiniteNumber(value) ? [] : [{ cause: 'malformed', actual: value } as const]),
-			...omitted.map((entry): ReasonRefusal => ({ cause: 'malformed', ...entry })),
+			...[...omitted, ...repeated].map((entry): ReasonRefusal => ({
+				cause: 'malformed',
+				...entry,
+			})),
 		])
 		if (worksheet === line.worksheet && (worksheet.success || line.amount === undefined))
 			return line
@@ -610,6 +633,7 @@ export function settleRating(result: RatingResult, lines: readonly LineDefinitio
 			cause: 'malformed',
 			path: [id],
 		})),
+		...findDuplicates(held).map((id): ReasonRefusal => ({ cause: 'malformed', path: [id] })),
 		...unbound.map((total): ReasonRefusal => ({ cause: 'malformed', actual: total })),
 	])
 	if (settled.success || settled.total === undefined) return settled
@@ -729,7 +753,7 @@ export function collectRatingRefusals(
  * @remarks
  * The checks `collectPassRefusals` of `@orkestrel/qualifier` makes of a pass, under the part's name.
  * Beside them, a success that is not settled, a rule that is `met` and that the definition does not
- * hold, and a result with no definition are each `malformed`, so no limit an engine names is lost in
+ * hold, a rule id listed twice, and a result with no definition are each `malformed`, so no limit an engine names is lost in
  * silence. Every fault is `unread`, because what the part reads is the run's own.
  *
  * @param part - The part that answered
@@ -762,6 +786,9 @@ export function collectLogicalRefusals(
 		...result.rules
 			.filter((rule) => rule.state === 'met' && findRule(definition, rule.id) === undefined)
 			.map((rule): ReasonRefusal => ({ ...malformed, rule: rule.id })),
+		...findDuplicates(result.rules)
+			.filter((id) => !own.some(({ cause, rule }) => cause === 'malformed' && rule === id))
+			.map((rule): ReasonRefusal => ({ ...malformed, rule })),
 		...result.faults.map((fault) => {
 			const read = reads.find(({ check }) => matchesUnreadCheck(check, fault.path))
 			return faultToRefusal(
