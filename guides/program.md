@@ -544,7 +544,7 @@ For one subject:
 
 1. assert subject shape and reserved-key safety
 2. admit the subject at the door, and on a refusal emit `qualify` with what the door said and go
-   to step 10 with nothing rated
+   to step 12 with the status `incomplete`, nothing rated, and no notice built
 3. qualify what it admitted against the optional private aggregate projection
    and emit `qualify`
 4. stop if qualification failed
