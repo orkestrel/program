@@ -1,6 +1,6 @@
 {
 	"name": "@orkestrel/program",
-	"version": "0.0.25",
+	"version": "0.0.26",
 	"description": "A program composition layer that orchestrates @orkestrel/qualifier and @orkestrel/rater into one execute workflow with notices, authority, status, dispositions, and batch aggregation. Part of the @orkestrel line.",
 	"keywords": [
 		"aggregate",
