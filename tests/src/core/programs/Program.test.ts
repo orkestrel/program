@@ -720,7 +720,7 @@ describe('Program', () => {
 			program.destroy()
 		})
 
-		it('destroy is idempotent', () => {
+		it('keeps destroy idempotent', () => {
 			const program = createProgram(standardProgramDefinition)
 			program.destroy()
 			expect(() => program.destroy()).not.toThrow()
@@ -1046,7 +1046,7 @@ describe('Program', () => {
 	})
 
 	describe('batch scale and identity', () => {
-		it('handles a ~250-subject batch with exact tallies and sums', () => {
+		it('executes a ~250-subject batch with exact tallies and sums', () => {
 			const program = createProgram(batchAggregateProgramDefinition)
 			const subjects = buildLargeBatch(250)
 			const result = program.execute(subjects)
@@ -1167,7 +1167,7 @@ describe('Program — the door', () => {
 		{ shape },
 	)
 
-	it('a subject the shape refuses reads incomplete, referral, no disposition, and runs nothing', () => {
+	it('reads incomplete, referral, and no disposition while running nothing when the shape refuses the subject', () => {
 		const engine = createRecordingEngine()
 		const program = createProgram(shaped, { engine })
 		const result = program.execute({ id: 'r' })
@@ -1183,7 +1183,7 @@ describe('Program — the door', () => {
 		engine.destroy()
 	})
 
-	it('what the door repaired and filled reaches the engines and is reported', () => {
+	it('forwards door repairs and defaults to engines and reports them', () => {
 		const program = createProgram(shaped)
 		const result = program.execute({ id: 'r', licensed: 'true' })
 		expect(result.status).toBe('eligible')
@@ -1192,7 +1192,7 @@ describe('Program — the door', () => {
 		program.destroy()
 	})
 
-	it('an undeclared key refuses, and its fault says so', () => {
+	it('refuses an undeclared key and names it in its fault', () => {
 		const program = createProgram(shaped)
 		const result = program.execute({ id: 'r', licensed: true, licenced: true })
 		expect(result.status).toBe('incomplete')
@@ -1200,7 +1200,7 @@ describe('Program — the door', () => {
 		program.destroy()
 	})
 
-	it('a notice reads what the door admitted', () => {
+	it('reads what the door admitted inside a notice', () => {
 		const program = createProgram(
 			buildProgramDefinition('n', 'N', standardProgramDefinition.qualification, undefined, {
 				shape,
@@ -1235,7 +1235,7 @@ describe('Program — missing information reads incomplete', () => {
 		),
 	])
 
-	it('a rule that cannot read an input leaves no disposition, and asks for the input', () => {
+	it('leaves no disposition and asks for the input when a rule cannot read it', () => {
 		const program = createProgram(buildProgramDefinition('p', 'P', gate, undefined, { authority }))
 		const result = program.execute({ id: 'r' })
 		expect(result.status).toBe('incomplete')
@@ -1246,7 +1246,7 @@ describe('Program — missing information reads incomplete', () => {
 		program.destroy()
 	})
 
-	it('no authority reads an incomplete outcome', () => {
+	it('skips authority evaluation on an incomplete outcome', () => {
 		const engine = createRecordingEngine()
 		const program = createProgram(
 			buildProgramDefinition('p', 'P', gate, undefined, { authority }),
@@ -1258,7 +1258,7 @@ describe('Program — missing information reads incomplete', () => {
 		engine.destroy()
 	})
 
-	it('a later restriction still outranks what could not be read', () => {
+	it('lets a later restriction outrank what could not be read', () => {
 		const ruled = createQualificationDefinition(
 			'q',
 			'Q',
@@ -1283,7 +1283,7 @@ describe('Program — missing information reads incomplete', () => {
 		program.destroy()
 	})
 
-	it('a line that cannot read an input reads incomplete, with eligibility referral', () => {
+	it('reads incomplete with eligibility referral when a rating line cannot read an input', () => {
 		const rating = buildRatingDefinition('r', 'R', [
 			buildLineDefinition(
 				'line',
@@ -1304,7 +1304,7 @@ describe('Program — missing information reads incomplete', () => {
 		program.destroy()
 	})
 
-	it('an authority that cannot read its outcome fails with no question to ask', () => {
+	it('fails with no input fault when an authority cannot read its outcome', () => {
 		const reads = createLogicalDefinition('authority', 'Authority', [
 			createRule(
 				'high',
@@ -1342,7 +1342,7 @@ describe('Program — missing information reads incomplete', () => {
 		program.destroy()
 	})
 
-	it('a derived value a read cannot use fails rather than deciding', () => {
+	it('fails rather than deciding when a derived value cannot be read', () => {
 		const typed = createQualificationDefinition('q', 'Q', [
 			createLogicalDefinition('gates', 'Gates', [
 				createRule(
@@ -1403,7 +1403,7 @@ describe('Program — a batch and its door', () => {
 		program.destroy()
 	})
 
-	it('while one subject is refused, no subject reads the sums and no gate runs', () => {
+	it('withholds aggregate sums and skips gates while one subject is refused', () => {
 		const engine = createRecordingEngine()
 		const program = createProgram(definition, { engine })
 		const result = program.execute([
@@ -1443,7 +1443,7 @@ describe('Program — a batch and its door', () => {
 		engine.destroy()
 	})
 
-	it('a read of the aggregate projection is no question for anyone', () => {
+	it('treats an unreadable aggregate projection as an unread refusal rather than an input fault', () => {
 		const program = createProgram(buildProgramDefinition('b', 'B', qualification))
 		const result = program.execute({ id: 'a' })
 		expect(result.status).toBe('referral')
@@ -1729,7 +1729,7 @@ describe('Program — what a borrowed part says', () => {
 		{ authority: cleanAuthority },
 	)
 
-	it('a door that refuses with no fault still reads incomplete, and decides nothing', () => {
+	it('reads incomplete and decides nothing when the door refuses with no fault', () => {
 		const shape: ContractShape = {
 			category: 'object',
 			properties: {
@@ -1756,7 +1756,7 @@ describe('Program — what a borrowed part says', () => {
 		program.destroy()
 	})
 
-	it('an input fault suppresses a disposition, whatever a borrowed qualifier calls success', () => {
+	it('suppresses disposition on an input fault regardless of borrowed qualifier success', () => {
 		const fault = { reason: 'missing', path: 'age', expected: 'number' } as const
 		const qualifier = createFixedQualifier({
 			...eligible,
@@ -1818,7 +1818,7 @@ describe('Program — what a borrowed part says', () => {
 			}),
 			[{ ...malformed, rule: 'ghost' }],
 		],
-	])('an authority that %s approves nothing', (_name, resolved, refusals) => {
+	])('approves nothing when an authority %s', (_name, resolved, refusals) => {
 		const qualifier = createFixedQualifier(eligible)
 		const engine = createFixedEngine(resolved)
 		const program = createProgram(authored, { qualifier, engine, validate: false })
@@ -1832,7 +1832,7 @@ describe('Program — what a borrowed part says', () => {
 		qualifier.destroy()
 	})
 
-	it('a silent authority is named beside a qualification that refused', () => {
+	it('names a silent authority beside a qualification refusal', () => {
 		const qualifier = createFixedQualifier(
 			buildQualificationResult({
 				eligibility: 'referral',
@@ -1883,7 +1883,7 @@ describe('Program — what a borrowed part says', () => {
 			},
 			[{ cause: 'malformed', path: ['qualification', 'cap'] }],
 		],
-	])('a borrowed qualifier that succeeds beside %s fails closed', (_name, resolved, refusals) => {
+	])('fails closed when a borrowed qualifier succeeds beside %s', (_name, resolved, refusals) => {
 		const rater = createRecordingRater()
 		const qualifier = createFixedQualifier(resolved)
 		const program = createProgram(
@@ -1940,7 +1940,7 @@ describe('Program — what a borrowed part says', () => {
 			buildRatingResult({ lines: [rated, { ...rated, id: 'ghost' }], total: 2 }),
 			[{ cause: 'malformed', path: ['rating', 'ghost'] }],
 		],
-	])('a borrowed rater that succeeds beside %s fails closed', (_name, resolved, refusals) => {
+	])('fails closed when a borrowed rater succeeds beside %s', (_name, resolved, refusals) => {
 		const rater = createFixedRater(resolved)
 		const program = createProgram(buildAuthorityProgram(cleanAuthority), { rater, validate: false })
 		const result = requireVerdict(program.execute(eligibleSubject))
@@ -1954,7 +1954,7 @@ describe('Program — what a borrowed part says', () => {
 		rater.destroy()
 	})
 
-	it('a borrowed qualifier or rater that fails and names nothing is silent', () => {
+	it('marks a borrowed qualifier or rater failure naming nothing as silent', () => {
 		const qualifier = createFixedQualifier({ ...eligible, success: false })
 		const unqualified = createProgram(authored, { qualifier, validate: false })
 		const refused = requireVerdict(unqualified.execute({ id: 'a' }))
@@ -2083,7 +2083,7 @@ describe('Program — what a borrowed part says', () => {
 				},
 				{ cause: 'malformed', path: ['qualification', 'cap'] },
 			],
-		])('%s', (_name, resolved, refusal) => {
+		])('rejects duplicate qualification %s', (_name, resolved, refusal) => {
 			const qualifier = createFixedQualifier(resolved)
 			const program = createProgram(
 				buildProgramDefinition('p', 'P', capped, undefined, { authority: cleanAuthority }),
@@ -2136,7 +2136,7 @@ describe('Program — what a borrowed part says', () => {
 				[buildLineAnswer(baseLine, { groups: apart })],
 				{ ...base, group: 'amount', factor: 'minimum' },
 			],
-		])('%s', (_name, lines, refusal) => {
+		])('rejects duplicate rating %s', (_name, lines, refusal) => {
 			const rater = createFixedRater(buildRatingResult({ lines, total: 1 }))
 			const program = createProgram(buildAuthorityProgram(cleanAuthority), {
 				rater,
@@ -2153,7 +2153,7 @@ describe('Program — what a borrowed part says', () => {
 		it.each<[string, 'met' | 'unmet']>([
 			['a rule, identical', 'unmet'],
 			['a rule, contradicting', 'met'],
-		])("%s, an authority's and a gate's", (_name, state) => {
+		])('rejects duplicate %s on an authority and a gate', (_name, state) => {
 			const qualifier = createFixedQualifier(eligible)
 			const engine = createFixedEngine(
 				buildLogicalAnswer(cleanAuthority, { rules: [never, { ...never, state }] }),
@@ -2230,7 +2230,7 @@ describe('Program — what a borrowed part says', () => {
 		for (const part of [qualifier, rater, engine]) part.destroy()
 	})
 
-	it('a batch fails closed on a gate its engine meets and its definition does not hold', () => {
+	it('fails closed on a batch gate met by the engine but absent from the definition', () => {
 		const definition = buildAggregateGateProgram(100)
 		const gates = definition.aggregate?.gates
 		if (gates === undefined) throw new Error('The aggregate-gate program declares gates')
@@ -2251,7 +2251,7 @@ describe('Program — what a borrowed part says', () => {
 		for (const part of [qualifier, rater, engine]) part.destroy()
 	})
 
-	it("a batch lists its subjects' refusals in order, then its gates'", () => {
+	it("lists subjects' refusals in order followed by gates' refusals in a batch", () => {
 		const program = createProgram(
 			buildProgramDefinition('both', 'Both', buildCountProgram(true).qualification, undefined, {
 				authority: buildBrokenLogicalDefinition('authority'),
@@ -2274,7 +2274,7 @@ describe('Program — what a borrowed part says', () => {
 		program.destroy()
 	})
 
-	it('a borrowed engine refusing a pass or a line reaches the caller as DEFINITION', () => {
+	it('surfaces a borrowed engine pass or line refusal as DEFINITION', () => {
 		const engine = createReason({
 			reasoners: [createQuantitativeReasoner(), createLogicalReasoner()],
 			bail: false,
@@ -2315,7 +2315,7 @@ describe('Program — what a borrowed part says', () => {
 })
 
 describe('Program — published contracts', () => {
-	it('a result crosses as its projection: eligible, refused, and rated', () => {
+	it('projects eligible, refused, and rated results across the contract boundary', () => {
 		const shape = objectShape({ id: stringShape(), licensed: booleanShape() })
 		const program = createProgram(
 			buildProgramDefinition(
@@ -2340,7 +2340,7 @@ describe('Program — published contracts', () => {
 		program.destroy()
 	})
 
-	it("each refusal's, slot's, and check's actual crosses on its own budget", () => {
+	it("projects each refusal's, slot's, and check's actual within its own budget", () => {
 		const wide = Array.from({ length: PROJECTION_NODE_LIMIT + 1 }, () => ({}))
 		const answer = buildLogicalAnswer(conditionalAuthority, {
 			conclusion: 'met',
@@ -2398,7 +2398,7 @@ describe('Program — published contracts', () => {
 		qualifier.destroy()
 	})
 
-	it('a result with limits, checks, and a disposition crosses', () => {
+	it('projects a result with limits, checks, and a disposition across the contract boundary', () => {
 		const program = createProgram(
 			buildProgramDefinition(
 				'authority-conditional',
@@ -2414,7 +2414,7 @@ describe('Program — published contracts', () => {
 		program.destroy()
 	})
 
-	it('what the definition contract admits the guard admits, setting a nested shape aside', () => {
+	it('matches definition contract and guard admissions aside from nested shapes', () => {
 		const contract = createProgramDefinitionContract()
 		expect(contract.is(standardProgramDefinition)).toBe(true)
 		expect(isProgramDefinition(standardProgramDefinition)).toBe(true)
@@ -2440,7 +2440,7 @@ describe('Program — published contracts', () => {
 		['every line scoped out', allLinesScopedOutProgramDefinition],
 		['broken gates', brokenAggregateGateProgramDefinition],
 		['broken authority', brokenAuthorityProgramDefinition],
-	])('the contract and the guard agree on the %s definition', (_name, definition) => {
+	])('agrees between contract and guard on the %s definition', (_name, definition) => {
 		expect(createProgramDefinitionContract().is(definition)).toBe(isProgramDefinition(definition))
 	})
 
@@ -2451,7 +2451,7 @@ describe('Program — published contracts', () => {
 		['text', 'x'],
 		['a bigint', 1n],
 		['an object holding NaN', { b: Number.NaN }],
-	])('real results over %s pass the guard, and cross as their projection', (_name, a) => {
+	])('passes the guard and projects real results over %s', (_name, a) => {
 		const pass = createLogicalDefinition('gates', 'Gates', [
 			createRule('r', [createAtom('a', 'above', 1)], createAtom('ok', 'equals', true)),
 		])
@@ -2479,7 +2479,7 @@ describe('Program — published contracts', () => {
 		program.destroy()
 	})
 
-	it('a NaN rating passes the guard, and crosses as its projection', () => {
+	it('passes the guard and projects a NaN rating across the contract boundary', () => {
 		const line = buildLineDefinition(
 			'line',
 			'Line',

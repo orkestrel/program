@@ -60,7 +60,7 @@ describe('copyRecord', () => {
 })
 
 describe('the parts', () => {
-	it('copy what they name, keep each actual, and drop the rest', () => {
+	it('copies what each part names, keeps each actual, and drops the rest', () => {
 		const actual = [1]
 		const check = { check: createCheck(['x'], 'equals', actual), state: 'met', actual } as const
 		expect(copyCheck({ ...check, extra: 1 })).toEqual(check)
@@ -75,7 +75,7 @@ describe('the parts', () => {
 		expect(copyGroup(undefined)).toBeUndefined()
 	})
 
-	it('leave a member its answer does not hold absent, a group value among them', () => {
+	it('leaves a member an answer omits absent, a group value among them', () => {
 		const group = { id: 'drivers', name: 'Drivers', applied: false, factors: [] }
 		expect(copyGroup(group)).toStrictEqual(group)
 		expect(copyRefusal({ cause: 'silent' })).toStrictEqual({ cause: 'silent' })
@@ -85,7 +85,7 @@ describe('the parts', () => {
 })
 
 describe('the results', () => {
-	it('copy every real part, its members equal', () => {
+	it('copies every real part with equal members', () => {
 		const runs = [
 			...PASSED_PROGRAMS,
 			...UNREAD_PROGRAMS.map(({ run }) => run),
@@ -110,7 +110,7 @@ describe('the results', () => {
 		rater.destroy()
 	})
 
-	it('own a class instance, and drop a member the contract does not name', () => {
+	it('owns a class instance and drops a member the contract omits', () => {
 		const answer = buildQualificationAnswer(standardQualification)
 		expect(cloneQualificationResult({ ...answer, extra: 1 })).toEqual(answer)
 		const rating = buildRatingResult({ lines: [buildLineAnswer(baseLine)], total: 1 })
@@ -129,7 +129,7 @@ describe('the results', () => {
 		['a refusal that is a list', { refusals: [[]] }],
 		['a fault of no reason', { faults: [{ path: 'x' }] }],
 		['a hole in its faults', { faults: Array.from({ length: 1 }) }],
-	])('refuse an answer with %s, as their guards do', (_name, overrides) => {
+	])('refuses an answer with %s, as its guard requires', (_name, overrides) => {
 		const qualification = { ...buildQualificationAnswer(standardQualification), ...overrides }
 		expect(isQualificationResult(qualification)).toBe(false)
 		expect(cloneQualificationResult(qualification)).toBeUndefined()
@@ -138,7 +138,7 @@ describe('the results', () => {
 		expect(cloneRatingResult(rating)).toBeUndefined()
 	})
 
-	it('refuse every value that is no answer, without throwing', () => {
+	it('refuses every value that is no answer without throwing', () => {
 		const revocable = Proxy.revocable({}, {})
 		revocable.revoke()
 		for (const value of [...createHostileValues(), revocable.proxy, undefined, null, 'x', []]) {

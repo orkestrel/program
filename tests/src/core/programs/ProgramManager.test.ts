@@ -90,7 +90,7 @@ describe('ProgramManager', () => {
 	})
 
 	describe('remove and destroy', () => {
-		it('remove() clears all, destroys removed programs, and emits remove per id', () => {
+		it('clears all, destroys removed programs, and emits remove per id on bare remove', () => {
 			const removed = createRecorder<readonly [id: string]>()
 			const manager = createProgramManager({
 				programs: [buildStandardProgramDefinition('a'), buildStandardProgramDefinition('b')],
@@ -106,7 +106,7 @@ describe('ProgramManager', () => {
 			manager.destroy()
 		})
 
-		it('remove(id) returns whether removed', () => {
+		it('returns whether a single id was removed', () => {
 			const manager = createProgramManager({ programs: [buildStandardProgramDefinition('a')] })
 			expect(manager.remove('missing')).toBe(false)
 			expect(manager.remove('a')).toBe(true)
@@ -114,7 +114,7 @@ describe('ProgramManager', () => {
 			manager.destroy()
 		})
 
-		it('remove(ids[]) succeeds only when every id is removed', () => {
+		it('returns true only when every listed id is removed', () => {
 			const manager = createProgramManager({
 				programs: [buildStandardProgramDefinition('a'), buildStandardProgramDefinition('b')],
 			})
@@ -131,14 +131,14 @@ describe('ProgramManager', () => {
 			manager.destroy()
 		})
 
-		it('remove([]) succeeds vacuously', () => {
+		it('returns true vacuously for an empty id list', () => {
 			const manager = createProgramManager({ programs: [buildStandardProgramDefinition('a')] })
 			expect(manager.remove([])).toBe(true)
 			expect(manager.count).toBe(1)
 			manager.destroy()
 		})
 
-		it('destroy clears, emits destroy once, and rejects later calls', () => {
+		it('destroys programs, emits destroy once, and rejects later calls', () => {
 			const destroyed = createRecorder<readonly []>()
 			const manager = createProgramManager({
 				programs: [buildStandardProgramDefinition('a')],
@@ -212,7 +212,7 @@ describe('ProgramManager', () => {
 	})
 
 	describe('shared dependencies', () => {
-		it('does not destroy injected qualifier, rater, or engine', () => {
+		it('keeps injected qualifier, rater, or engine alive on destroy', () => {
 			const engine = createReason({
 				reasoners: [createQuantitativeReasoner(), createLogicalReasoner()],
 				bail: false,
@@ -265,7 +265,7 @@ describe('ProgramManager', () => {
 			expect(destroyed.count).toBe(1)
 		})
 
-		it('destroy is idempotent after a listener re-entry', () => {
+		it('keeps destroy idempotent after a listener re-entry', () => {
 			const manager = createProgramManager({ programs: [buildStandardProgramDefinition('a')] })
 			manager.emitter.on('remove', () => {
 				manager.destroy()

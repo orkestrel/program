@@ -157,7 +157,7 @@ describe('helpers', () => {
 			expect(lines).toHaveLength(1)
 		})
 
-		it('does not mutate inputs', () => {
+		it('leaves inputs unchanged', () => {
 			const authored = [baseLine]
 			const scopes: Record<string, Eligibility> = { base: 'ineligible' }
 			const selected = selectProgramLines(authored, scopes)
@@ -429,7 +429,7 @@ describe('helpers', () => {
 	})
 
 	describe('assertProgramDefinition', () => {
-		it('does not throw for a sound definition', () => {
+		it('accepts a sound definition without throwing', () => {
 			expect(() => assertProgramDefinition(standardProgramDefinition)).not.toThrow()
 		})
 
@@ -527,7 +527,7 @@ describe('helpers', () => {
 			engine.destroy()
 		})
 
-		it('does not warn about empty lines for an eligibility-only definition', () => {
+		it('omits empty-lines warning for an eligibility-only definition', () => {
 			const qualifier = createQualifier()
 			const engine = createReason({
 				reasoners: [createQuantitativeReasoner(), createLogicalReasoner()],
@@ -914,7 +914,7 @@ describe('helpers', () => {
 			expect(next).not.toBe(sums)
 		})
 
-		it('handles an unseeded key by starting from zero', () => {
+		it('seeds a missing key starting from zero', () => {
 			expect(sumFields({}, { amount: 5 }, ['amount'])).toEqual({ amount: 5 })
 		})
 
@@ -929,7 +929,7 @@ describe('helpers', () => {
 	})
 
 	describe('hostile subjects', () => {
-		it('buildQualificationSubject copies an own __proto__/constructor-carrying subject safely', () => {
+		it('copies an own __proto__/constructor-carrying subject safely in buildQualificationSubject', () => {
 			const hostile: Record<string, unknown> = JSON.parse('{"id":"h","__proto__":{"x":1}}')
 			const qualified = buildQualificationSubject(hostile, { count: 1, sums: {} })
 			expect(Object.hasOwn(qualified, AGGREGATE_KEY)).toBe(true)
@@ -938,7 +938,7 @@ describe('helpers', () => {
 			expect(fresh.x).toBeUndefined()
 		})
 
-		it('aggregateGroups and formatGroupKey key an own-__proto__ subject as an ordinary record', () => {
+		it('keys an own-__proto__ subject as an ordinary record in aggregateGroups and formatGroupKey', () => {
 			const hostile = JSON.parse('{"id":"h","__proto__":{"location":"nope"},"location":"east"}')
 			expect(formatGroupKey(hostile, 'location')).toBe('east')
 			const groups = aggregateGroups([hostile], [], 'location')
@@ -1058,7 +1058,8 @@ describe('helpers', () => {
 			)
 			const projection = buildOutcomeProjection(preliminary)
 			const scopes = projection.scopes
-			if (isRecord(scopes)) scopes.base = 'ineligible'
+			if (!isRecord(scopes)) throw new Error('Expected scopes record')
+			scopes.base = 'ineligible'
 			expect(preliminary.qualification.scopes.base).toBe('eligible')
 		})
 	})
@@ -1137,13 +1138,7 @@ describe('helpers', () => {
 				},
 			)
 			notices.push(buildNotice('extra', 'Extra'))
-			if (
-				typeof metadata.nested === 'object' &&
-				metadata.nested !== null &&
-				!Array.isArray(metadata.nested)
-			) {
-				metadata.nested.value = 99
-			}
+			metadata.nested.value = 99
 			expect(definition.notices).toHaveLength(1)
 			expect(definition.metadata).toEqual({ tier: 'gold', nested: { value: 1 } })
 		})

@@ -26,7 +26,7 @@ import {
 describe('standing guard contract table', () => {
 	const table = buildProgramContractCases()
 
-	it('canonical positives and negative controls declare direction and projection', () => {
+	it('declares direction and projection for canonical positives and negative controls', () => {
 		for (const row of table.definitions) {
 			expect(row.direction).toBe('is implies guard')
 			expect(row.project).toBeUndefined()
@@ -46,7 +46,7 @@ describe('standing guard contract table', () => {
 	})
 
 	it.each(table.definitions)(
-		'$name: generated admissions imply the guard without discards',
+		'accepts generated admissions in the guard without discards for $name',
 		(row) => {
 			const admissions = Array.from({ length: 100 }, (_, seed) => {
 				const value = row.wire.generate(seededRandom(seed))

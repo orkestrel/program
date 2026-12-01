@@ -38,7 +38,11 @@ import {
 	buildGroupedProgram,
 	buildLineAnswer,
 	buildLogicalAnswer,
+	buildProgramContractCases,
+	buildProgramDepth,
 	buildQualificationAnswer,
+	ProgramEventCursor,
+	ProgramReentry,
 	createCountedAnswer,
 	createShiftingAnswer,
 	buildRatedLine,
@@ -442,19 +446,19 @@ describe('buildLargeBatch', () => {
 })
 
 describe('the malformed result fixtures', () => {
-	it('leave the required collection absent at runtime while the type declares it', () => {
+	it('leaves the required collection absent at runtime while the type declares it', () => {
 		expect(createMalformedQualificationResult().scopes).toBeUndefined()
 		expect(createMalformedRatingResult().lines).toBeUndefined()
 		expect(createMalformedLogicalResult().rules).toBeUndefined()
 	})
 
-	it('report success, so a consumer checking success first still meets the gap', () => {
+	it('reports success, so a consumer checking success first still meets the gap', () => {
 		expect(createMalformedQualificationResult().success).toBe(true)
 		expect(createMalformedRatingResult().success).toBe(true)
 		expect(createMalformedLogicalResult().success).toBe(true)
 	})
 
-	it('keep the discriminant a narrower reads, so the gap survives narrowing', () => {
+	it('keeps the discriminant a narrower reads, so the gap survives narrowing', () => {
 		expect(createMalformedQualificationResult().eligibility).toBe('eligible')
 		expect(createMalformedLogicalResult().reasoning).toBe('logical')
 	})
@@ -596,7 +600,7 @@ describe('buildQualificationResult', () => {
 })
 
 describe('the borrowed answers', () => {
-	it('pass the guards of the packages they stand in for, and take an override', () => {
+	it('passes the guards of the packages it stands in for, and takes an override', () => {
 		const line = buildRatedLine('base', { success: false })
 		const rating = buildRatingResult({ lines: [line], total: 5 })
 		expect(isRatingResult(rating)).toBe(true)
@@ -625,7 +629,7 @@ describe('the borrowed answers', () => {
 		).toEqual([['amount', ['minimum']]])
 	})
 
-	it('shift one member after its first read, and no other', () => {
+	it('shifts one member after its first read, and no other', () => {
 		const shifting = createShiftingAnswer({ success: true, name: 'a' }, 'success', false)
 		expect([shifting.name, shifting.success, shifting.success, shifting.name]).toEqual([
 			'a',
@@ -635,7 +639,7 @@ describe('the borrowed answers', () => {
 		])
 	})
 
-	it('record the path of each read at every depth', () => {
+	it('records the path of each read at every depth', () => {
 		const reads = createRecorder<readonly [path: string]>()
 		const counted = createCountedAnswer({ a: { b: [1] } }, reads, 'x')
 		expect(counted.a.b[0]).toBe(1)
@@ -644,7 +648,7 @@ describe('the borrowed answers', () => {
 })
 
 describe('the owned runs', () => {
-	it('require a verdict that agrees with what the result names', () => {
+	it('requires a verdict that agrees with what the result names', () => {
 		const { result } = runProgram(eligibleSubject, standardProgramDefinition)
 		expect(requireVerdict(result)).toBe(result)
 		const refusals = [{ cause: 'depth', depth: 1 }] as const
@@ -667,7 +671,7 @@ describe('the owned runs', () => {
 		)
 	})
 
-	it('keep what the run read, single and batch', () => {
+	it('keeps what the run read, single and batch', () => {
 		const single = runProgram(eligibleSubject, standardProgramDefinition, {}, 'why')
 		expect(single.subject).toBe(eligibleSubject)
 		expect(single.definition).toBe(standardProgramDefinition)
@@ -678,7 +682,7 @@ describe('the owned runs', () => {
 		expect(Object.hasOwn(batch, 'thrown')).toBe(false)
 	})
 
-	it('author definitions the package guards, and name what each reads', () => {
+	it('authors definitions the package guards, and names what each reads', () => {
 		for (const definition of [
 			buildRuledProgram(buildAdultRules('equals', true)),
 			buildFactorProgram([]),
@@ -695,7 +699,7 @@ describe('the owned runs', () => {
 		expect(buildRuledProgram([], 3).authority?.depth).toBe(3)
 	})
 
-	it('answer an authority with the members given, and refuse a program with none', () => {
+	it('answers an authority with the members given, and refuses a program with none', () => {
 		const { result } = runAuthorityAnswer({ success: false, refusals: [{ cause: 'depth' }] })
 		expect(result.refusals).toEqual([{ cause: 'depth', path: ['authority'] }])
 		expect(() => runAuthorityAnswer({}, standardProgramDefinition)).toThrow(
@@ -706,13 +710,13 @@ describe('the owned runs', () => {
 		])
 	})
 
-	it('collect texts at every depth, their keys when asked, and none under an omitted key', () => {
+	it('collects texts at every depth, their keys when asked, and none under an omitted key', () => {
 		const value = { a: 'x', b: [{ c: 'y' }, 1, null], trace: ['z'] }
 		expect(collectTexts(value, false)).toEqual(['x', 'y', 'z'])
 		expect(collectTexts(value, true, ['trace'])).toEqual(['a', 'x', 'b', 'c', 'y'])
 	})
 
-	it('collect every authored message, its tokens trimmed', () => {
+	it('collects every authored message, its tokens trimmed', () => {
 		expect(collectTemplates(buildGateProgram(['aggregate', 'count']))).toEqual([
 			'Sum {{aggregate.sums.amount}} over',
 		])
@@ -722,7 +726,7 @@ describe('the owned runs', () => {
 		])
 	})
 
-	it("collect every refusal a result holds, its parts' own included", () => {
+	it("collects every refusal a result holds, its parts' own included", () => {
 		const { result } = REFUSED_PROGRAMS.source()
 		expect(collectResultRefusals(result).map(({ path }) => path)).toEqual([
 			['rating', 'line'],
@@ -733,7 +737,7 @@ describe('the owned runs', () => {
 		expect(collectResultRefusals(batch).map(({ cause }) => cause)).toEqual(['unread', 'unread'])
 	})
 
-	it('find a text the run never read, wherever the result holds it', () => {
+	it('finds a text the run never read, wherever the result holds it', () => {
 		const run = runProgram({ id: 'risk', state: 'NY' }, standardProgramDefinition)
 		expect(scanOwnedTexts(run)).toEqual([])
 		const { result } = run
@@ -772,7 +776,7 @@ describe('buildStandardProgramDefinition', () => {
 })
 
 describe('the qualification fixtures', () => {
-	it('pair each subject with the eligibility its name claims, under a real qualifier', () => {
+	it('pairs each subject with the eligibility its name claims, under a real qualifier', () => {
 		expect(qualifyCase(eligibleSubject, standardQualification).eligibility).toBe('eligible')
 		expect(qualifyCase(ineligibleSubject, standardQualification).eligibility).toBe('ineligible')
 		expect(qualifyCase(referralSubject, referralProgramDefinition.qualification).eligibility).toBe(
@@ -780,7 +784,7 @@ describe('the qualification fixtures', () => {
 		)
 	})
 
-	it('separate the standard and referral qualifications by effect alone', () => {
+	it('separates the standard and referral qualifications by effect alone', () => {
 		const restriction = qualifyCase(ineligibleSubject, standardQualification)
 		const referral = qualifyCase(referralSubject, referralProgramDefinition.qualification)
 
@@ -791,7 +795,7 @@ describe('the qualification fixtures', () => {
 		)
 	})
 
-	it('apply the conditional fixture as a condition that leaves global eligibility standing', () => {
+	it('applies the conditional fixture as a condition that leaves global eligibility standing', () => {
 		const result = qualifyCase(conditionalSubject, conditionalProgramDefinition.qualification)
 
 		expect(result.eligibility).toBe('eligible')
@@ -800,14 +804,14 @@ describe('the qualification fixtures', () => {
 		])
 	})
 
-	it('scope the property restriction to wind alone, leaving the subject globally eligible', () => {
+	it('scopes the property restriction to wind alone, leaving the subject globally eligible', () => {
 		const result = qualifyCase(frameSubject, scopedProgramDefinition.qualification)
 
 		expect(result.eligibility).toBe('eligible')
 		expect(result.scopes).toEqual({ wind: 'ineligible' })
 	})
 
-	it('scope the coastal referral to wind alone', () => {
+	it('scopes the coastal referral to wind alone', () => {
 		const result = qualifyCase(
 			coastalReferralSubject,
 			scopedReferralProgramDefinition.qualification,
@@ -817,7 +821,7 @@ describe('the qualification fixtures', () => {
 		expect(result.scopes).toEqual({ wind: 'referral' })
 	})
 
-	it('leave every subject eligible under the zero-pass qualification, with no findings', () => {
+	it('leaves every subject eligible under the zero-pass qualification, with no findings', () => {
 		const eligible = qualifyCase(eligibleSubject, zeroPassQualification)
 		const ineligible = qualifyCase(ineligibleSubject, zeroPassQualification)
 
@@ -826,7 +830,7 @@ describe('the qualification fixtures', () => {
 		expect(eligible.trace).toEqual([])
 	})
 
-	it('fail the failing qualification operationally, and fail it closed to referral', () => {
+	it('fails the failing qualification operationally, and fails it closed to referral', () => {
 		const result = qualifyCase(eligibleSubject, failedQualificationProgramDefinition.qualification)
 
 		expect(result.success).toBe(false)
@@ -837,13 +841,13 @@ describe('the qualification fixtures', () => {
 })
 
 describe('the rating fixtures', () => {
-	it('rate the standard rating to its one base line, at the same amount for any subject', () => {
+	it('rates the standard rating to its one base line, at the same amount for any subject', () => {
 		expect(standardRating.lines).toEqual([baseLine])
 		expect(rateCase(standardRating, eligibleSubject).total).toBe(100)
 		expect(rateCase(standardRating, ineligibleSubject).total).toBe(100)
 	})
 
-	it('give the property rating distinct scoped lines', () => {
+	it('gives the property rating distinct scoped lines', () => {
 		const rating = scopedProgramDefinition.rating
 		if (rating === undefined) throw new Error('The property program declares a rating')
 
@@ -853,7 +857,7 @@ describe('the rating fixtures', () => {
 		])
 	})
 
-	it('separate an empty rating from an empty qualification', () => {
+	it('separates an empty rating from an empty qualification', () => {
 		const empty = emptyLinesProgramDefinition.rating
 		if (empty === undefined) throw new Error('The empty-lines program declares a rating')
 
@@ -865,23 +869,23 @@ describe('the rating fixtures', () => {
 })
 
 describe('the authority fixtures', () => {
-	it('limit a conditional outcome through the conditional authority and no other status', () => {
+	it('limits a conditional outcome through the conditional authority and no other status', () => {
 		expect(checkStatus(conditionalAuthority, 'conditional')).toBe(true)
 		const statuses = CORPUS_STATUSES.filter((status) => checkStatus(conditionalAuthority, status))
 		expect(statuses).toEqual(['conditional'])
 	})
 
-	it('limit an unrated outcome through the unrated authority and no other status', () => {
+	it('limits an unrated outcome through the unrated authority and no other status', () => {
 		const statuses = CORPUS_STATUSES.filter((status) => checkStatus(unratedAuthority, status))
 		expect(statuses).toEqual(['unrated'])
 	})
 
-	it('never limit through the clean authority, whatever the outcome status', () => {
+	it('never limits through the clean authority, whatever the outcome status', () => {
 		expect(CORPUS_STATUSES.filter((status) => checkStatus(cleanAuthority, status))).toEqual([])
 		expect(concludeCase({ outcome: { status: 'eligible' } }, cleanAuthority).success).toBe(true)
 	})
 
-	it('attach a given authority to the standard pair, freshly on each call', () => {
+	it('attaches a given authority to the standard pair, freshly on each call', () => {
 		const program = buildAuthorityProgram(conditionalAuthority)
 
 		expect(program.authority).toBe(conditionalAuthority)
@@ -952,13 +956,13 @@ describe('buildAggregateGateProgram', () => {
 })
 
 describe('the batch fixtures', () => {
-	it('partition the batch program by location and sum its amount', () => {
+	it('partitions the batch program by location and sums its amount', () => {
 		expect(batchAggregateProgramDefinition.aggregate?.fields).toEqual(['amount'])
 		expect(batchAggregateProgramDefinition.aggregate?.partition).toBe('location')
 		expect(batchAggregateProgramDefinition.aggregate?.gates).toBeUndefined()
 	})
 
-	it('split the batch subjects into an east pair and a west single', () => {
+	it('splits the batch subjects into an east pair and a west single', () => {
 		expect(batchSubjects).toEqual([
 			{ id: 'a', licensed: true, amount: 10, location: 'east' },
 			{ id: 'b', licensed: false, amount: 20, location: 'west' },
@@ -966,13 +970,13 @@ describe('the batch fixtures', () => {
 		])
 	})
 
-	it('carry a licensed and an unlicensed subject, so a batch tallies more than one status', () => {
+	it('carries a licensed and an unlicensed subject, so a batch tallies more than one status', () => {
 		expect(
 			batchSubjects.map((subject) => qualifyCase(subject, standardQualification).eligibility),
 		).toEqual(['eligible', 'ineligible', 'eligible'])
 	})
 
-	it('repeat one id across the shared-id pair while their eligibilities differ', () => {
+	it('repeats one id across the shared-id pair while their eligibilities differ', () => {
 		expect(new Set(sharedIdBatchSubjects.map((subject) => subject.id))).toEqual(new Set(['shared']))
 		expect(
 			sharedIdBatchSubjects.map(
@@ -981,20 +985,20 @@ describe('the batch fixtures', () => {
 		).toEqual(['eligible', 'ineligible'])
 	})
 
-	it('pair an eligible with an ineligible subject in the eligibility-only batch', () => {
+	it('pairs an eligible with an ineligible subject in the eligibility-only batch', () => {
 		expect(eligibilityOnlyBatchSubjects).toEqual([eligibleSubject, ineligibleSubject])
 	})
 })
 
 describe('the eligibility-only fixtures', () => {
-	it('omit the rating, so the rater is never reached', () => {
+	it('omits the rating, so the rater is never reached', () => {
 		expect(eligibilityOnlyProgramDefinition.rating).toBeUndefined()
 		expect(eligibilityOnlyConditionalProgramDefinition.rating).toBeUndefined()
 		expect(eligibilityOnlyReferralProgramDefinition.rating).toBeUndefined()
 		expect(eligibilityOnlyWithAuthorityProgramDefinition.rating).toBeUndefined()
 	})
 
-	it('reuse the qualification of the rated program each one mirrors, by identity', () => {
+	it('reuses the qualification of the rated program each one mirrors, by identity', () => {
 		expect(eligibilityOnlyProgramDefinition.qualification).toBe(standardQualification)
 		expect(eligibilityOnlyConditionalProgramDefinition.qualification).toBe(
 			conditionalProgramDefinition.qualification,
@@ -1004,13 +1008,13 @@ describe('the eligibility-only fixtures', () => {
 		)
 	})
 
-	it('add the clean authority and nothing else to the authority-carrying one', () => {
+	it('adds the clean authority and nothing else to the authority-carrying one', () => {
 		expect(eligibilityOnlyWithAuthorityProgramDefinition.authority).toBe(cleanAuthority)
 		expect(eligibilityOnlyWithAuthorityProgramDefinition.qualification).toBe(standardQualification)
 		expect(eligibilityOnlyProgramDefinition.authority).toBeUndefined()
 	})
 
-	it('scope the missing-scope notice to a line no rating declares, freshly on each call', () => {
+	it('scopes the missing-scope notice to a line no rating declares, freshly on each call', () => {
 		const definition = buildEligibilityOnlyNoticeMissingScopeDefinition()
 		const scopes = (definition.notices ?? []).map((notice) => notice.scope)
 
@@ -1021,7 +1025,7 @@ describe('the eligibility-only fixtures', () => {
 })
 
 describe('the notice fixtures', () => {
-	it('read only field names the eligible subject carries', () => {
+	it('reads only field names the eligible subject carries', () => {
 		const messages = (noticeProgramDefinition.notices ?? []).map((notice) => notice.message)
 		const placeholders = messages.flatMap((message) => collectTokens(message))
 
@@ -1029,7 +1033,7 @@ describe('the notice fixtures', () => {
 		expect(placeholders.filter((name) => !Object.hasOwn(eligibleSubject, name))).toEqual([])
 	})
 
-	it('differ from the standard program by their notices alone', () => {
+	it('differs from the standard program by their notices alone', () => {
 		expect(noticeProgramDefinition.qualification).toBe(standardQualification)
 		expect(noticeProgramDefinition.rating).toBe(standardRating)
 		expect(standardProgramDefinition.notices).toBeUndefined()
@@ -1072,7 +1076,7 @@ describe('buildCarrierProgram', () => {
 })
 
 describe('the corpus definitions', () => {
-	it('name a pass and a rule every ruling can reach, so a real qualifier validates each one', () => {
+	it('names a pass and a rule every ruling can reach, so a real qualifier validates each one', () => {
 		const definitions = collectCorpusDefinitions()
 		const qualifier = createQualifier()
 		try {
@@ -1087,7 +1091,7 @@ describe('the corpus definitions', () => {
 		}
 	})
 
-	it('scope every scoped ruling to a line the paired rating declares', () => {
+	it('scopes every scoped ruling to a line the paired rating declares', () => {
 		const orphans = collectCorpusDefinitions().flatMap((definition) => {
 			const lines = (definition.rating?.lines ?? []).map((line) => line.id)
 			return (definition.qualification.rulings ?? [])
@@ -1098,7 +1102,7 @@ describe('the corpus definitions', () => {
 		expect(orphans).toEqual([])
 	})
 
-	it('mirror the failing program exactly when adding the clean authority to it', () => {
+	it('mirrors the failing program exactly when adding the clean authority to it', () => {
 		expect(failedQualificationWithAuthorityProgramDefinition.id).toBe(
 			failedQualificationProgramDefinition.id,
 		)
@@ -1112,7 +1116,7 @@ describe('the corpus definitions', () => {
 		expect(failedQualificationProgramDefinition.authority).toBeUndefined()
 	})
 
-	it('scope a restriction over every line the all-scoped rating declares', () => {
+	it('scopes a restriction over every line the all-scoped rating declares', () => {
 		const definition = allLinesScopedOutProgramDefinition
 		const lines = (definition.rating?.lines ?? []).map((line) => line.id)
 		const scopes = (definition.qualification.rulings ?? []).map((ruling) => ruling.scope)
@@ -1123,5 +1127,59 @@ describe('the corpus definitions', () => {
 			wind: 'ineligible',
 			exWind: 'ineligible',
 		})
+	})
+})
+
+describe('buildProgramContractCases', () => {
+	it('builds definition and result contract cases from live program executions', () => {
+		const table = buildProgramContractCases()
+		expect(table.definitions.map((entry) => entry.name)).toEqual(['program definition', 'notice'])
+		expect(table.results.map((entry) => entry.name)).toEqual([
+			'program result',
+			'aggregate result',
+			'determination',
+			'sums',
+			'tally',
+		])
+		expect(table.results[0]?.wire.is(table.results[0]?.project())).toBe(true)
+	})
+})
+
+describe('buildProgramDepth', () => {
+	it('builds nested objects to the requested depth with optional level markers', () => {
+		expect(buildProgramDepth(0, false)).toEqual({})
+		expect(buildProgramDepth(2, true)).toEqual({
+			level: 198,
+			nested: { level: 199 },
+		})
+	})
+})
+
+describe('ProgramEventCursor', () => {
+	it('advances position and returns each listed event name in sequence', () => {
+		const cursor = new ProgramEventCursor(['qualify', 'execute'])
+		expect(cursor.position).toBe(0)
+		expect(cursor.value).toBe('qualify')
+		expect(cursor.take()).toBe('qualify')
+		expect(cursor.position).toBe(1)
+		expect(cursor.value).toBe('execute')
+		expect(cursor.take()).toBe('execute')
+		expect(cursor.value).toBeUndefined()
+		expect(cursor.take()).toBeUndefined()
+	})
+})
+
+describe('ProgramReentry', () => {
+	it('executes a reentrant subject exactly once when the target execute event fires', () => {
+		const program = createProgram(standardProgramDefinition)
+		try {
+			const reentry = new ProgramReentry(program, standardProgramDefinition.id, ineligibleSubject)
+			expect(reentry.result).toBeUndefined()
+			const primary = program.execute(eligibleSubject)
+			expect(primary.status).toBe('eligible')
+			expect(reentry.result?.status).toBe('ineligible')
+		} finally {
+			program.destroy()
+		}
 	})
 })

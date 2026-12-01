@@ -255,7 +255,7 @@ describe('integration', () => {
 			expect(Object.keys(REFUSED_PROGRAMS).sort()).toEqual([...REASON_REFUSAL_CAUSES].sort())
 		})
 
-		it.each(REASON_REFUSAL_CAUSES)('%s, under its part', (cause) => {
+		it.each(REASON_REFUSAL_CAUSES)('names %s under its part', (cause) => {
 			const { result } = REFUSED_PROGRAMS[cause]()
 			expect(result.success).toBe(false)
 			expect('disposition' in result).toBe(false)
@@ -278,15 +278,18 @@ describe('integration', () => {
 			expect(line.rating?.lines[0]?.worksheet.refusals[0]?.path).toBeUndefined()
 		})
 
-		it.each(UNREAD_PROGRAMS)('$name is unread, and no question for anyone', ({ run, refusals }) => {
-			const { result } = run()
-			expect(result.refusals).toEqual(refusals)
-			expect(result.faults).toEqual([])
-			expect(result.success).toBe(false)
-			expect('disposition' in result).toBe(false)
-		})
+		it.each(UNREAD_PROGRAMS)(
+			'marks $name unread without questioning an input',
+			({ run, refusals }) => {
+				const { result } = run()
+				expect(result.refusals).toEqual(refusals)
+				expect(result.faults).toEqual([])
+				expect(result.success).toBe(false)
+				expect('disposition' in result).toBe(false)
+			},
+		)
 
-		it('a faulted input is a fault and nothing else', () => {
+		it('records a faulted input as a fault and nothing else', () => {
 			for (const run of FAULTED_PROGRAMS) {
 				const { result } = run()
 				expect(result.faults).not.toEqual([])
@@ -297,7 +300,7 @@ describe('integration', () => {
 	})
 
 	describe('the ownership proof: a result holds no sentence of this package', () => {
-		it('every text of a passing run is one it read', () => {
+		it('reads every text of a passing run from authored inputs', () => {
 			for (const run of PASSED_PROGRAMS) {
 				const passed = run()
 				expect(passed.result.success).toBe(true)
@@ -310,19 +313,22 @@ describe('integration', () => {
 			expect(parts.filter((part) => typeof part !== 'string')).not.toEqual([])
 		})
 
-		it('every text of a faulted run, and of an unread one, is one it read', () => {
+		it('reads every text of a faulted run and of an unread one from authored inputs', () => {
 			for (const run of FAULTED_PROGRAMS) expect(scanOwnedTexts(run())).toEqual([])
 			for (const { run } of UNREAD_PROGRAMS) expect(scanOwnedTexts(run())).toEqual([])
 		})
 
-		it.each(REASON_REFUSAL_CAUSES)('every text of a run refused as %s is one it read', (cause) => {
-			const refused = REFUSED_PROGRAMS[cause]()
-			expect(scanOwnedTexts(refused)).toEqual([])
-			const messages = refused.result.refusals.flatMap((refusal) => refusal.message ?? [])
-			expect(messages).toEqual(refused.thrown === undefined ? [] : [refused.thrown])
-		})
+		it.each(REASON_REFUSAL_CAUSES)(
+			'reads every text of a run refused as %s from authored inputs',
+			(cause) => {
+				const refused = REFUSED_PROGRAMS[cause]()
+				expect(scanOwnedTexts(refused)).toEqual([])
+				const messages = refused.result.refusals.flatMap((refusal) => refusal.message ?? [])
+				expect(messages).toEqual(refused.thrown === undefined ? [] : [refused.thrown])
+			},
+		)
 
-		it('every result crosses as its projection', () => {
+		it('crosses the contract boundary as its projection for every result', () => {
 			const runs = [
 				...PASSED_PROGRAMS,
 				...FAULTED_PROGRAMS,
@@ -342,7 +348,7 @@ describe('integration', () => {
 			}
 		})
 
-		it('the barrel exports no name that renders, interpolates, or decides', () => {
+		it('exports no barrel name that renders, interpolates, or decides', () => {
 			const names = Object.keys(barrel)
 			expect(names.filter((name) => /^(?:render|interpolate)/.test(name))).toEqual([])
 			expect(names.filter((name) => /decision/i.test(name))).toEqual([])
