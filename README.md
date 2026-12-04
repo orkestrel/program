@@ -24,7 +24,7 @@ npm install @orkestrel/program
 
 ## Requirements
 
-- Node.js >= 22.12.0
+- Node.js >= 22.18.0
 - ESM (`import`) and CommonJS (`require`) through the `exports` field
 
 ## Usage
