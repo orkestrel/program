@@ -7,6 +7,7 @@ import { createAtom, createLogicalDefinition, createRule } from '@orkestrel/reas
 import { captureError } from '@orkestrel/test'
 import {
 	baseLine,
+	passThroughPass,
 	standardProgramDefinition,
 	standardQualification,
 	standardRating,
@@ -31,9 +32,14 @@ describe('factories', () => {
 		})
 
 		it('throws MISSING at construction regardless of validate', () => {
-			const qualification = createQualificationDefinition('missing-qualification', 'Missing', [], {
-				rulings: [createRuling('scope', 'gates', 'scope', 'restriction', { scope: 'ghost' })],
-			})
+			const qualification = createQualificationDefinition(
+				'missing-qualification',
+				'Missing',
+				[passThroughPass],
+				{
+					rulings: [createRuling('scope', 'gates', 'scope', 'restriction', { scope: 'ghost' })],
+				},
+			)
 			const gates = createLogicalDefinition('gates', 'Gates', [
 				createRule(
 					'always',
@@ -62,7 +68,9 @@ describe('factories', () => {
 			const definition = buildProgramDefinition(
 				'dup-line',
 				'Dup line',
-				createQualificationDefinition('dup-line-qualification', 'Dup line qualification', []),
+				createQualificationDefinition('dup-line-qualification', 'Dup line qualification', [
+					passThroughPass,
+				]),
 				buildRatingDefinition('dup-line-rating', 'Dup line rating', [
 					buildLineDefinition('base', 'Base', baseLine.rate),
 					buildLineDefinition('base', 'Base again', baseLine.rate),
@@ -77,7 +85,9 @@ describe('factories', () => {
 			const definition = buildProgramDefinition(
 				'dup-notice',
 				'Dup notice',
-				createQualificationDefinition('dup-notice-qualification', 'Dup notice qualification', []),
+				createQualificationDefinition('dup-notice-qualification', 'Dup notice qualification', [
+					passThroughPass,
+				]),
 				undefined,
 				{ notices: [buildNotice('n', 'First'), buildNotice('n', 'Second')] },
 			)

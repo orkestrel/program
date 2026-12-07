@@ -29,17 +29,16 @@ import {
 	eligibilityOnlyConditionalProgramDefinition,
 	eligibilityOnlyWithAuthorityProgramDefinition,
 	eligibleSubject,
-	emptyLinesProgramDefinition,
 	failedQualificationWithAuthorityProgramDefinition,
 	frameSubject,
 	ineligibleSubject,
+	passThroughQualification,
 	referralProgramDefinition,
 	referralSubject,
 	scopedReferralProgramDefinition,
 	standardProgramDefinition,
 	standardQualification,
 	standardRating,
-	zeroPassQualification,
 } from './setup.js'
 
 /** Lists every lifecycle state of a `Program` instance. */
@@ -620,13 +619,14 @@ export function buildExecutionMatrixCases(): readonly MatrixCase[] {
 		standardRating,
 		{ authority: cleanAuthority },
 	)
-	const emptyLinesWithAuth = buildProgramDefinition(
-		'empty-lines-auth',
-		'Empty lines auth',
-		zeroPassQualification,
-		emptyLinesProgramDefinition.rating,
+	const emptyRatingWithAuth = buildProgramDefinition(
+		'empty-rating-auth',
+		'Empty rating auth',
+		passThroughQualification,
+		standardRating,
 		{ authority: cleanAuthority },
 	)
+	const emptyRater = createFixedRater(buildRatingResult())
 	const scopedOutWithAuth = buildProgramDefinition(
 		'scoped-out-auth',
 		'Scoped out auth',
@@ -840,9 +840,9 @@ export function buildExecutionMatrixCases(): readonly MatrixCase[] {
 					execSuccess: 'yes',
 					limitApplied: 'no',
 				},
-				emptyLinesWithAuth,
+				emptyRatingWithAuth,
 				eligibleSubject,
-				{ validate: false },
+				{ rater: emptyRater },
 			),
 			buildObservedExecutionCase(
 				'all lines scoped out unrated with authority',
@@ -932,6 +932,7 @@ export function buildExecutionMatrixCases(): readonly MatrixCase[] {
 			),
 		]
 	} finally {
+		emptyRater.destroy()
 		failingRater.destroy()
 	}
 }

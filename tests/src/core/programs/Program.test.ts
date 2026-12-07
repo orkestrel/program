@@ -95,11 +95,12 @@ import {
 	eligibleSubject,
 	emptyCollectionsProgramDefinition,
 	coastalReferralSubject,
-	emptyLinesProgramDefinition,
 	failedQualificationWithAuthorityProgramDefinition,
 	frameSubject,
 	ineligibleSubject,
 	noticeProgramDefinition,
+	passThroughPass,
+	passThroughQualification,
 	recordEvents,
 	referralProgramDefinition,
 	referralSubject,
@@ -141,8 +142,12 @@ describe('Program', () => {
 		})
 
 		it('contains a malformed authority result as MISMATCH', () => {
+			const qualifier = createFixedQualifier(
+				buildQualificationAnswer(brokenAuthorityProgramDefinition.qualification),
+			)
 			const engine = createFixedEngine(createMalformedLogicalResult())
 			const program = createProgram(brokenAuthorityProgramDefinition, {
+				qualifier,
 				engine,
 				validate: false,
 			})
@@ -153,12 +158,17 @@ describe('Program', () => {
 				message: 'Authority returned invalid logical result',
 			})
 			program.destroy()
+			qualifier.destroy()
 			engine.destroy()
 		})
 
 		it('contains a malformed aggregate-gate result as MISMATCH', () => {
+			const qualifier = createFixedQualifier(
+				buildQualificationAnswer(brokenAggregateGateProgramDefinition.qualification),
+			)
 			const engine = createFixedEngine(createMalformedLogicalResult())
 			const program = createProgram(brokenAggregateGateProgramDefinition, {
+				qualifier,
 				engine,
 				validate: false,
 			})
@@ -169,23 +179,32 @@ describe('Program', () => {
 				message: 'Aggregate gates returned invalid logical result',
 			})
 			program.destroy()
+			qualifier.destroy()
 			engine.destroy()
 		})
 
 		it('contains an authority or gate answer of another reasoning as MISMATCH', () => {
+			const qualifier = createFixedQualifier(
+				buildQualificationAnswer(brokenAuthorityProgramDefinition.qualification),
+			)
 			const engine = createFixedEngine(
 				buildRefusedResult(createQuantitativeDefinition('rate', 'Rate', []), {
 					faults: [],
 					refusals: [{ cause: 'definition' }],
 				}),
 			)
-			const authority = createProgram(brokenAuthorityProgramDefinition, { engine, validate: false })
+			const authority = createProgram(brokenAuthorityProgramDefinition, {
+				qualifier,
+				engine,
+				validate: false,
+			})
 			expect(captureError(() => authority.execute({ id: 'a' }))).toMatchObject({
 				code: 'MISMATCH',
 				context: brokenAuthorityProgramDefinition.authority?.id,
 			})
 			authority.destroy()
 			const gates = createProgram(brokenAggregateGateProgramDefinition, {
+				qualifier,
 				engine,
 				validate: false,
 			})
@@ -194,6 +213,7 @@ describe('Program', () => {
 				context: brokenAggregateGateProgramDefinition.aggregate?.gates?.id,
 			})
 			gates.destroy()
+			qualifier.destroy()
 			engine.destroy()
 		})
 
@@ -378,13 +398,13 @@ describe('Program', () => {
 			expect(conditional.execute(conditionalSubject).status).toBe('conditional')
 			conditional.destroy()
 
-			const emptyLines = createProgram(emptyLinesProgramDefinition)
-			const unrated = emptyLines.execute({ id: 'empty' })
+			const scopedOut = createProgram(allLinesScopedOutProgramDefinition)
+			const unrated = scopedOut.execute(frameSubject)
 			expect(unrated.eligibility).toBe('eligible')
 			expect(unrated.status).toBe('unrated')
 			expect(unrated.rating).toBeUndefined()
 			expect(unrated.success).toBe(true)
-			emptyLines.destroy()
+			scopedOut.destroy()
 
 			const eligible = createProgram(standardProgramDefinition)
 			expect(eligible.execute(eligibleSubject).status).toBe('eligible')
@@ -447,15 +467,15 @@ describe('Program', () => {
 
 		it('runs authority for unrated outcomes but omits disposition', () => {
 			const definition = buildProgramDefinition(
-				emptyLinesProgramDefinition.id,
-				emptyLinesProgramDefinition.name,
-				emptyLinesProgramDefinition.qualification,
-				emptyLinesProgramDefinition.rating,
+				allLinesScopedOutProgramDefinition.id,
+				allLinesScopedOutProgramDefinition.name,
+				allLinesScopedOutProgramDefinition.qualification,
+				allLinesScopedOutProgramDefinition.rating,
 				{ authority: unratedAuthority },
 			)
-			const program = createProgram(definition, { validate: false })
+			const program = createProgram(definition)
 			const events = recordEvents(program)
-			const result = program.execute({ id: 'unrated-authority' })
+			const result = program.execute(frameSubject)
 			expect(result.status).toBe('unrated')
 			expect(result.eligibility).toBe('eligible')
 			expect(
@@ -499,14 +519,6 @@ describe('Program', () => {
 		})
 
 		it('throws MISSING at construction for an unknown line reference', () => {
-			const definition = buildProgramDefinition(
-				'missing',
-				'Missing',
-				createQualificationDefinition('q', 'Q', [], {
-					rulings: [createRuling('r', 'p', 'r', 'restriction', { scope: 'ghost' })],
-				}),
-				standardRating,
-			)
 			const gates = createLogicalDefinition('p', 'P', [
 				createRule('r', [createAtom('id', 'equals', 'x')], createAtom('blocked', 'equals', true)),
 			])
@@ -514,9 +526,7 @@ describe('Program', () => {
 				'missing',
 				'Missing',
 				createQualificationDefinition('q', 'Q', [gates], {
-					...(definition.qualification.rulings === undefined
-						? {}
-						: { rulings: definition.qualification.rulings }),
+					rulings: [createRuling('r', 'p', 'r', 'restriction', { scope: 'ghost' })],
 				}),
 				standardRating,
 			)
@@ -563,8 +573,10 @@ describe('Program', () => {
 			const definition = buildProgramDefinition(
 				'invalid-populated',
 				'Invalid populated',
-				createQualificationDefinition('qualification', 'Qualification', []),
-				buildRatingDefinition('rating', 'Rating', []),
+				createQualificationDefinition('qualification', 'Qualification', [passThroughPass], {
+					rulings: [createRuling('bad', 'pass-through', 'missing', 'restriction')],
+				}),
+				standardRating,
 				{ authority: cleanAuthority },
 			)
 			const program = createProgram(definition, { validate: false })
@@ -585,17 +597,18 @@ describe('Program', () => {
 	})
 
 	describe('empty collections', () => {
-		it('warns and reports unrated for zero rating lines', () => {
-			const program = createProgram(emptyLinesProgramDefinition)
-			const validation = program.validate()
-			expect(validation.warnings).toContain('Program rating has no lines')
-			const result = program.execute({ id: 'empty' })
-			expect(result.status).toBe('unrated')
-			expect(result.rating).toBeUndefined()
-			program.destroy()
+		it('refuses an authored rating with zero lines structurally', () => {
+			const definition = buildProgramDefinition(
+				'empty-lines',
+				'Empty lines',
+				passThroughQualification,
+				buildRatingDefinition('empty-rating', 'Empty rating', []),
+			)
+			expect(isProgramDefinition(definition)).toBe(false)
+			expect(captureError(() => createProgram(definition))).toMatchObject({ code: 'DEFINITION' })
 		})
 
-		it('rates a program with no passes, rulings, notices, or authority', () => {
+		it('rates a program with a pass-through pass and no rulings, notices, or authority', () => {
 			const program = createProgram(emptyCollectionsProgramDefinition)
 			const result = program.execute({ id: 'bare' })
 			expect(result.eligibility).toBe('eligible')
@@ -845,9 +858,9 @@ describe('Program', () => {
 			program.destroy()
 		})
 
-		it('contrasts with an authored-but-empty rating, which still yields unrated', () => {
-			const program = createProgram(emptyLinesProgramDefinition)
-			const result = program.execute({ id: 'empty-contrast' })
+		it('contrasts with all rating lines scoped out, which still yields unrated', () => {
+			const program = createProgram(allLinesScopedOutProgramDefinition)
+			const result = program.execute(frameSubject)
 			expect(result.status).toBe('unrated')
 			program.destroy()
 		})
@@ -949,7 +962,7 @@ describe('Program', () => {
 					createQualificationDefinition(
 						'numeric-edges-qualification',
 						'Numeric edges qualification',
-						[],
+						[passThroughPass],
 					),
 					undefined,
 					{
@@ -980,7 +993,7 @@ describe('Program', () => {
 					createQualificationDefinition(
 						'nested-field-qualification',
 						'Nested field qualification',
-						[],
+						[passThroughPass],
 					),
 					undefined,
 					{ aggregate: { fields: [['premium', 'total']] } },
@@ -1005,7 +1018,7 @@ describe('Program', () => {
 					createQualificationDefinition(
 						'group-semantics-qualification',
 						'Group semantics qualification',
-						[],
+						[passThroughPass],
 					),
 					undefined,
 					{ aggregate: { fields: ['amount'], partition: 'location' } },
@@ -1029,7 +1042,7 @@ describe('Program', () => {
 					createQualificationDefinition(
 						'group-collide-qualification',
 						'Group collide qualification',
-						[],
+						[passThroughPass],
 					),
 					undefined,
 					{ aggregate: { fields: ['amount'], partition: 'code' } },
@@ -1089,11 +1102,9 @@ describe('Program', () => {
 				buildProgramDefinition(
 					'empty-batch',
 					'Empty batch',
-					createQualificationDefinition(
-						'empty-batch-qualification',
-						'Empty batch qualification',
-						[],
-					),
+					createQualificationDefinition('empty-batch-qualification', 'Empty batch qualification', [
+						passThroughPass,
+					]),
 					undefined,
 					{ aggregate: { fields: ['amount'], gates } },
 				),
@@ -1295,7 +1306,7 @@ describe('Program — missing information reads incomplete', () => {
 			),
 		])
 		const program = createProgram(
-			buildProgramDefinition('p', 'P', createQualificationDefinition('q', 'Q', []), rating),
+			buildProgramDefinition('p', 'P', passThroughQualification, rating),
 		)
 		const result = program.execute({ id: 'r' })
 		expect(result.status).toBe('incomplete')
@@ -1458,7 +1469,7 @@ describe('Program — what validate refuses', () => {
 	it('refuses shape fields reserved for program projections', () => {
 		for (const key of ['outcome', 'aggregate']) {
 			const program = createProgram(
-				buildProgramDefinition('p', 'P', createQualificationDefinition('q', 'Q', []), undefined, {
+				buildProgramDefinition('p', 'P', passThroughQualification, undefined, {
 					shape: objectShape({ [key]: numberShape() }),
 				}),
 				{ validate: false },
@@ -1565,7 +1576,7 @@ describe('Program — what validate refuses', () => {
 	})
 	const shape = objectShape({ id: stringShape(), amount: numberShape() })
 
-	it('refuses an authority over a qualification with no passes, and allows rating alone', () => {
+	it('refuses a qualification with no passes structurally regardless of rating or authority', () => {
 		const authority = createLogicalDefinition('a', 'A', [
 			createRule(
 				'r',
@@ -1574,24 +1585,26 @@ describe('Program — what validate refuses', () => {
 			),
 		])
 		const empty = createQualificationDefinition('q', 'Q', [])
-		const decided = createProgram(
-			buildProgramDefinition('p', 'P', empty, undefined, { authority }),
-			{
-				validate: false,
-			},
+		const withAuth = buildProgramDefinition('p', 'P', empty, undefined, { authority })
+		const withRating = buildProgramDefinition('p', 'P', empty, standardProgramDefinition.rating)
+		for (const invalid of [withAuth, withRating]) {
+			expect(isProgramDefinition(invalid)).toBe(false)
+			const program = createProgram(invalid, { validate: false })
+			expect(program.validate().errors).toEqual(['Program definition has an invalid shape'])
+			program.destroy()
+		}
+		const validAuth = createProgram(
+			buildProgramDefinition('p', 'P', passThroughQualification, undefined, { authority }),
+			{ validate: false },
 		)
-		expect(decided.validate().errors).toContain(
-			'An authority cannot decide: the qualification has no passes',
+		expect(validAuth.validate().valid).toBe(true)
+		validAuth.destroy()
+		const validRated = createProgram(
+			buildProgramDefinition('p', 'P', passThroughQualification, standardProgramDefinition.rating),
+			{ validate: false },
 		)
-		decided.destroy()
-		const rated = createProgram(
-			buildProgramDefinition('p', 'P', empty, standardProgramDefinition.rating),
-			{
-				validate: false,
-			},
-		)
-		expect(rated.validate().valid).toBe(true)
-		rated.destroy()
+		expect(validRated.validate().valid).toBe(true)
+		validRated.destroy()
 	})
 
 	it.each<[string, ContractShape, string]>([
@@ -1617,7 +1630,7 @@ describe('Program — what validate refuses', () => {
 		],
 	])('refuses an aggregate field that may be %s', (_name, shaped, message) => {
 		const program = createProgram(
-			buildProgramDefinition('p', 'P', createQualificationDefinition('q', 'Q', []), undefined, {
+			buildProgramDefinition('p', 'P', passThroughQualification, undefined, {
 				shape: shaped,
 				aggregate: buildAggregateDefinition(['amount']),
 			}),
@@ -1629,7 +1642,7 @@ describe('Program — what validate refuses', () => {
 
 	it('takes an aggregate field with a default, and refuses a partition that may be absent', () => {
 		const program = createProgram(
-			buildProgramDefinition('p', 'P', createQualificationDefinition('q', 'Q', []), undefined, {
+			buildProgramDefinition('p', 'P', passThroughQualification, undefined, {
 				shape: objectShape({
 					amount: optionalShape(numberShape(), { default: 0 }),
 					region: optionalShape(stringShape()),
@@ -1657,7 +1670,7 @@ describe('Program — what validate refuses', () => {
 			buildProgramDefinition(
 				'p',
 				'P',
-				createQualificationDefinition('q', 'Q', [], { shape }),
+				createQualificationDefinition('q', 'Q', [passThroughPass], { shape }),
 				buildRatingDefinition('r', 'R', [line], { shape }),
 			),
 			{ validate: false },
@@ -1705,7 +1718,7 @@ describe('Program — what validate refuses', () => {
 
 	it('refuses a shape that cannot stand', () => {
 		const program = createProgram(
-			buildProgramDefinition('p', 'P', createQualificationDefinition('q', 'Q', []), undefined, {
+			buildProgramDefinition('p', 'P', passThroughQualification, undefined, {
 				shape: objectShape({ code: stringShape({ pattern: /x/ }) }),
 			}),
 			{ validate: false },
@@ -2302,7 +2315,7 @@ describe('Program — what a borrowed part says', () => {
 			buildProgramDefinition(
 				'p',
 				'P',
-				createQualificationDefinition('q', 'Q', []),
+				passThroughQualification,
 				buildRatingDefinition('r', 'R', [line]),
 			),
 			{ engine, validate: false },
@@ -2430,7 +2443,6 @@ describe('Program — published contracts', () => {
 		['conditional', conditionalProgramDefinition],
 		['scoped referral', scopedReferralProgramDefinition],
 		['notice', noticeProgramDefinition],
-		['empty lines', emptyLinesProgramDefinition],
 		['empty collections', emptyCollectionsProgramDefinition],
 		['batch aggregate', batchAggregateProgramDefinition],
 		['eligibility only', eligibilityOnlyProgramDefinition],
@@ -2443,6 +2455,26 @@ describe('Program — published contracts', () => {
 		['broken authority', brokenAuthorityProgramDefinition],
 	])('agrees between contract and guard on the %s definition', (_name, definition) => {
 		expect(createProgramDefinitionContract().is(definition)).toBe(isProgramDefinition(definition))
+	})
+
+	it('refuses empty passes and empty rating lines on both contract and guard', () => {
+		const contract = createProgramDefinitionContract()
+		for (const invalid of [
+			buildProgramDefinition(
+				'empty-pass',
+				'Empty pass',
+				createQualificationDefinition('q', 'Q', []),
+			),
+			buildProgramDefinition(
+				'empty-lines',
+				'Empty lines',
+				passThroughQualification,
+				buildRatingDefinition('r', 'R', []),
+			),
+		]) {
+			expect(contract.is(invalid)).toBe(false)
+			expect(isProgramDefinition(invalid)).toBe(false)
+		}
 	})
 
 	it.each([
@@ -2499,7 +2531,7 @@ describe('Program — published contracts', () => {
 			buildProgramDefinition(
 				'nan',
 				'NaN',
-				createQualificationDefinition('q', 'Q', []),
+				passThroughQualification,
 				buildRatingDefinition('r', 'R', [line]),
 			),
 		)

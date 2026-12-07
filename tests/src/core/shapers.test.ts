@@ -1,4 +1,6 @@
 import { createContract } from '@orkestrel/contract'
+import { createQualificationDefinition } from '@orkestrel/qualifier'
+import { buildRatingDefinition } from '@orkestrel/rater'
 import { describe, expect, it } from 'vitest'
 import { createProgramDefinitionShape, isNotice, isProgramDefinition, noticeShape } from '@src/core'
 import { standardProgramDefinition } from '../../setup.js'
@@ -33,6 +35,11 @@ describe('shapers', () => {
 				{ ...standardProgramDefinition, notices: [{ id: '', message: 'Audit trail' }] },
 				{ ...standardProgramDefinition, notices: [{ id: 'audit', message: '' }] },
 				{ ...standardProgramDefinition, aggregate: { fields: [] } },
+				{
+					...standardProgramDefinition,
+					qualification: createQualificationDefinition('q', 'Q', []),
+				},
+				{ ...standardProgramDefinition, rating: buildRatingDefinition('r', 'R', []) },
 			]) {
 				expect(contract.is(candidate)).toBe(false)
 				expect(isProgramDefinition(candidate)).toBe(false)

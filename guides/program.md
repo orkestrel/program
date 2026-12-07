@@ -746,9 +746,7 @@ rating, or a line carrying a shape of its own is a `validate` error, because the
 read the subject once. An authority and an aggregate's `gates` keep theirs, because they read a
 projection. With a shape, `validate` also refuses a field a pass, a line, or a notice reads that the
 shape does not declare, and an aggregate field or partition that may be absent or `null` with no
-default, because a sum would skip it and a partition would pool it. `validate` refuses an authority
-over a qualification with no passes, which has nothing to decide on. A program that only rates is
-allowed.
+default, because a sum would skip it and a partition would pool it. A qualification must declare at least one pass (`isQualificationDefinition`) and an authored rating must declare at least one line (`isRatingDefinition`), so both `isProgramDefinition` and `validate` refuse empty passes or empty rating lines up front.
 
 An `AggregateResult` gathers its subjects' `faults`, `repairs`, and `defaulted`, each once by path, and
 each subject keeps its own. A result crosses a boundary as `projectProgramResult` or
@@ -914,7 +912,7 @@ there is no separate collision check to run.
 Warnings stay conservative (validators do not attempt full logical theorem proving)
 and include:
 
-- a program whose rating defines no lines validates with the warning `Program rating has no lines`, and every eligible subject then resolves to `status: 'unrated'` because no line can rate (an omitted rating produces no such warning — it is eligibility-only by design, never `unrated`)
+- an authored rating with no lines fails structural validation (`isProgramDefinition` returns `false`, `validate` returns `'Program definition has an invalid shape'`), while `status: 'unrated'` arises when scoped eligibility excludes every rating line or rating fails (and an omitted `rating` produces no warning — it is eligibility-only by design, never `unrated`)
 
 ## Patterns
 

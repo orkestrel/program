@@ -106,13 +106,14 @@ import {
 	eligibilityOnlyWithAuthorityProgramDefinition,
 	eligibleSubject,
 	emptyCollectionsProgramDefinition,
-	emptyLinesProgramDefinition,
 	failedQualificationProgramDefinition,
 	failedQualificationWithAuthorityProgramDefinition,
 	frameSubject,
 	ineligibleSubject,
 	isSubjectArray,
 	noticeProgramDefinition,
+	passThroughPass,
+	passThroughQualification,
 	recordEvents,
 	referralProgramDefinition,
 	referralSubject,
@@ -123,7 +124,6 @@ import {
 	standardQualification,
 	standardRating,
 	unratedAuthority,
-	zeroPassQualification,
 } from './setup.js'
 
 describe('createFixedQualifier', () => {
@@ -132,7 +132,7 @@ describe('createFixedQualifier', () => {
 		const qualifier = createFixedQualifier(pinned)
 
 		expect(qualifier.qualify(eligibleSubject, standardQualification)).toBe(pinned)
-		expect(qualifier.qualify(ineligibleSubject, zeroPassQualification)).toBe(pinned)
+		expect(qualifier.qualify(ineligibleSubject, passThroughQualification)).toBe(pinned)
 		qualifier.destroy()
 	})
 
@@ -821,13 +821,14 @@ describe('the qualification fixtures', () => {
 		expect(result.scopes).toEqual({ wind: 'referral' })
 	})
 
-	it('leaves every subject eligible under the zero-pass qualification, with no findings', () => {
-		const eligible = qualifyCase(eligibleSubject, zeroPassQualification)
-		const ineligible = qualifyCase(ineligibleSubject, zeroPassQualification)
+	it('leaves every subject eligible under the pass-through qualification, with no findings', () => {
+		const eligible = qualifyCase(eligibleSubject, passThroughQualification)
+		const ineligible = qualifyCase(ineligibleSubject, passThroughQualification)
 
 		expect([eligible.eligibility, ineligible.eligibility]).toEqual(['eligible', 'eligible'])
 		expect([eligible.findings, ineligible.findings]).toEqual([[], []])
-		expect(eligible.trace).toEqual([])
+		expect(eligible.derivations.map((entry) => entry.id)).toEqual(['pass-through'])
+		expect(passThroughQualification.passes).toEqual([passThroughPass])
 	})
 
 	it('fails the failing qualification operationally, and fails it closed to referral', () => {
@@ -857,14 +858,12 @@ describe('the rating fixtures', () => {
 		])
 	})
 
-	it('separates an empty rating from an empty qualification', () => {
-		const empty = emptyLinesProgramDefinition.rating
-		if (empty === undefined) throw new Error('The empty-lines program declares a rating')
-
-		expect(rateCase(empty, eligibleSubject).lines).toEqual([])
+	it('separates an all-scoped rating from a bare pass-through qualification', () => {
+		const [barePass] = emptyCollectionsProgramDefinition.qualification.passes
 		expect(emptyCollectionsProgramDefinition.rating).toBe(standardRating)
-		expect(emptyLinesProgramDefinition.qualification.passes).toEqual([])
-		expect(emptyCollectionsProgramDefinition.qualification.passes).toEqual([])
+		expect(emptyCollectionsProgramDefinition.qualification.passes).toHaveLength(1)
+		expect(barePass).toBe(passThroughPass)
+		expect(allLinesScopedOutProgramDefinition.rating?.lines).toHaveLength(2)
 	})
 })
 
@@ -922,8 +921,8 @@ describe('buildBrokenLogicalDefinition', () => {
 	it('carries no rating on either broken program, so only the broken half can fail', () => {
 		expect(brokenAuthorityProgramDefinition.rating).toBeUndefined()
 		expect(brokenAggregateGateProgramDefinition.rating).toBeUndefined()
-		expect(brokenAuthorityProgramDefinition.qualification).toBe(zeroPassQualification)
-		expect(brokenAggregateGateProgramDefinition.qualification).toBe(zeroPassQualification)
+		expect(brokenAuthorityProgramDefinition.qualification).toBe(passThroughQualification)
+		expect(brokenAggregateGateProgramDefinition.qualification).toBe(passThroughQualification)
 	})
 })
 

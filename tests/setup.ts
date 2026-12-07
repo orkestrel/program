@@ -1115,17 +1115,20 @@ export const conditionalProgramDefinition = buildProgramDefinition(
 
 export const conditionalSubject: Subject = { id: 'risk-conditional' }
 
-export const emptyLinesProgramDefinition = buildProgramDefinition(
-	'empty-lines',
-	'Empty lines program',
-	createQualificationDefinition('empty-qualification', 'Empty qualification', []),
-	buildRatingDefinition('empty-rating', 'Empty rating', []),
+export const passThroughPass = createQuantitativeDefinition('pass-through', 'Pass-through', [
+	createFactorGroup('base', 'sum', [createStaticFactor('flat', 0)]),
+])
+
+export const passThroughQualification = createQualificationDefinition(
+	'pass-through-qualification',
+	'Pass-through qualification',
+	[passThroughPass],
 )
 
 export const emptyCollectionsProgramDefinition = buildProgramDefinition(
 	'empty-collections',
 	'Empty collections program',
-	createQualificationDefinition('bare-qualification', 'Bare qualification', []),
+	createQualificationDefinition('bare-qualification', 'Bare qualification', [passThroughPass]),
 	standardRating,
 )
 
@@ -1304,16 +1307,10 @@ export function buildBrokenLogicalDefinition(id: string): LogicalDefinition {
 	])
 }
 
-export const zeroPassQualification = createQualificationDefinition(
-	'zero-pass-qualification',
-	'Zero pass qualification',
-	[],
-)
-
 export const brokenAggregateGateProgramDefinition = buildProgramDefinition(
 	'broken-aggregate-gate',
 	'Broken aggregate gate program',
-	zeroPassQualification,
+	passThroughQualification,
 	undefined,
 	{
 		aggregate: buildAggregateDefinition(['amount'], {
@@ -1325,7 +1322,7 @@ export const brokenAggregateGateProgramDefinition = buildProgramDefinition(
 export const brokenAuthorityProgramDefinition = buildProgramDefinition(
 	'broken-authority',
 	'Broken authority program',
-	zeroPassQualification,
+	passThroughQualification,
 	undefined,
 	{ authority: buildBrokenLogicalDefinition('broken-authority-gates') },
 )
@@ -1522,7 +1519,6 @@ export function collectCorpusDefinitions(): readonly ProgramDefinition[] {
 		eligibilityOnlyReferralProgramDefinition,
 		eligibilityOnlyWithAuthorityProgramDefinition,
 		emptyCollectionsProgramDefinition,
-		emptyLinesProgramDefinition,
 		failedQualificationProgramDefinition,
 		failedQualificationWithAuthorityProgramDefinition,
 		noticeProgramDefinition,
@@ -1686,7 +1682,7 @@ export function runProgram(
 
 /** Builds an eligibility-only program over an authority of the given rules. */
 export function buildRuledProgram(rules: readonly Rule[], depth = 10): ProgramDefinition {
-	return buildProgramDefinition('ruled', 'Ruled program', zeroPassQualification, undefined, {
+	return buildProgramDefinition('ruled', 'Ruled program', passThroughQualification, undefined, {
 		authority: createLogicalDefinition('authority', 'Authority', rules, { depth }),
 	})
 }
@@ -1699,7 +1695,7 @@ export function buildFactorProgram(factors: readonly Factor[]): ProgramDefinitio
 	return buildProgramDefinition(
 		'factored',
 		'Factored program',
-		zeroPassQualification,
+		passThroughQualification,
 		buildRatingDefinition('rating', 'Rating', [buildLineDefinition('line', 'Line', rate)]),
 	)
 }
@@ -1713,7 +1709,7 @@ export function buildGroupedProgram(): ProgramDefinition {
 	return buildProgramDefinition(
 		'grouped',
 		'Grouped program',
-		zeroPassQualification,
+		passThroughQualification,
 		buildRatingDefinition('rating', 'Rating', [buildLineDefinition('line', 'Line', rate)]),
 	)
 }
@@ -1766,7 +1762,7 @@ export function buildCountProgram(ruled: boolean): ProgramDefinition {
 
 /** Builds a program whose one gate reads the given aggregate field. */
 export function buildGateProgram(field: readonly string[]): ProgramDefinition {
-	return buildProgramDefinition('gated', 'Gated program', zeroPassQualification, undefined, {
+	return buildProgramDefinition('gated', 'Gated program', passThroughQualification, undefined, {
 		aggregate: buildAggregateDefinition(['amount'], {
 			partition: 'location',
 			gates: createLogicalDefinition('batch-gates', 'Batch gates', [
@@ -1822,7 +1818,7 @@ export const PASSED_PROGRAMS: ReadonlyArray<() => OwnedProgramRun> = Object.free
 	() =>
 		runProgram(
 			{ id: 'risk', licensed: 'true' },
-			buildProgramDefinition('total', 'Total', zeroPassQualification, standardRating, {
+			buildProgramDefinition('total', 'Total', passThroughQualification, standardRating, {
 				authority: createLogicalDefinition('authority', 'Authority', [
 					createRule(
 						'high',
@@ -1848,7 +1844,7 @@ export const FAULTED_PROGRAMS: ReadonlyArray<() => OwnedProgramRun> = Object.fre
 	() =>
 		runProgram(
 			{ id: 'risk' },
-			buildProgramDefinition('shaped', 'Shaped', zeroPassQualification, undefined, {
+			buildProgramDefinition('shaped', 'Shaped', passThroughQualification, undefined, {
 				shape: objectShape({ id: stringShape(), licensed: booleanShape() }),
 			}),
 		),
@@ -1905,7 +1901,7 @@ export const UNREAD_PROGRAMS: ReadonlyArray<{
 		run: () =>
 			runProgram(
 				{ id: 'risk' },
-				buildProgramDefinition('door', 'Door', zeroPassQualification, undefined, {
+				buildProgramDefinition('door', 'Door', passThroughQualification, undefined, {
 					authority: createLogicalDefinition(
 						'authority',
 						'Authority',
@@ -2096,6 +2092,7 @@ export const REFUSED_PROGRAMS: Readonly<Record<ReasonRefusalCause, () => OwnedPr
 					engine: createReason({
 						bail: false,
 						reasoners: [
+							createQuantitativeReasoner(),
 							createLogicalReasoner({
 								evaluator: {
 									id: 'throwing',

@@ -1446,11 +1446,6 @@ export function validateProgramDefinition(
 	errors.push(...shaped.errors)
 	warnings.push(...shaped.warnings)
 
-	// An authority decides on what qualification found, and with no passes it found nothing.
-	if (definition.authority !== undefined && definition.qualification.passes.length === 0) {
-		errors.push('An authority cannot decide: the qualification has no passes')
-	}
-
 	const qualification = collectValidation(
 		'qualification',
 		'Qualifier',
@@ -1532,10 +1527,6 @@ export function validateProgramDefinition(
 			errors.push(...validation.errors)
 			warnings.push(...validation.warnings)
 		}
-	}
-
-	if (definition.rating !== undefined && definition.rating.lines.length === 0) {
-		warnings.push('Program rating has no lines')
 	}
 
 	return { valid: errors.length === 0, errors, warnings }

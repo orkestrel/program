@@ -22,8 +22,10 @@ import {
 	buildCarrierProgram,
 	buildGroupedProgram,
 	buildLineAnswer,
+	buildQualificationAnswer,
 	buildRatingResult,
 	createFixedEngine,
+	createFixedQualifier,
 	createFixedRater,
 	createRecordingRater,
 	createRecordingEngine,
@@ -203,6 +205,7 @@ describe('integration', () => {
 			const definition = buildGroupedProgram()
 			const rate = definition.rating?.lines[0]?.rate
 			if (rate === undefined) throw new Error('The grouped program declares a line')
+			const qualifier = createFixedQualifier(buildQualificationAnswer(definition.qualification))
 			const engine = createFixedEngine({
 				reasoning: 'quantitative',
 				value: 5,
@@ -215,7 +218,7 @@ describe('integration', () => {
 				repairs: [],
 				defaulted: [],
 			})
-			const { result } = runProgram({ id: 'risk' }, definition, { engine })
+			const { result } = runProgram({ id: 'risk' }, definition, { qualifier, engine })
 			if ('subjects' in result) throw new Error('Expected a single result')
 			expect(result.refusals).toEqual([
 				{ cause: 'malformed', path: ['rating', 'line'], group: 'drivers' },
@@ -229,6 +232,7 @@ describe('integration', () => {
 			])
 			expect(isProgramResult(result)).toBe(true)
 			expect(programResultContract.audit(projectProgramResult(result))).toEqual([])
+			qualifier.destroy()
 			engine.destroy()
 		})
 

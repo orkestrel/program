@@ -83,6 +83,7 @@ import {
 } from '@orkestrel/reason'
 import {
 	DETERMINATION,
+	allLinesScopedOutProgramDefinition,
 	baseLine,
 	buildAggregateGateProgram,
 	buildAuthorityProgram,
@@ -103,8 +104,10 @@ import {
 	eligibilityOnlyConditionalProgramDefinition,
 	eligibilityOnlyProgramDefinition,
 	eligibleSubject,
-	emptyLinesProgramDefinition,
+	frameSubject,
 	noticeProgramDefinition,
+	passThroughPass,
+	passThroughQualification,
 	standardProgramDefinition,
 	standardQualification,
 	standardRating,
@@ -418,7 +421,7 @@ describe('helpers', () => {
 			const definition = buildProgramDefinition(
 				'missing',
 				'Missing',
-				createQualificationDefinition('q', 'Q', [], {
+				createQualificationDefinition('q', 'Q', [passThroughPass], {
 					rulings: [createRuling('r', 'p', 'r', 'restriction', { scope: 'ghost' })],
 				}),
 				standardProgramDefinition.rating,
@@ -437,7 +440,7 @@ describe('helpers', () => {
 			const definition = buildProgramDefinition(
 				'assert-missing',
 				'Assert missing',
-				createQualificationDefinition('q', 'Q', [], {
+				createQualificationDefinition('q', 'Q', [passThroughPass], {
 					rulings: [createRuling('r', 'p', 'r', 'restriction', { scope: 'ghost' })],
 				}),
 				standardRating,
@@ -451,7 +454,7 @@ describe('helpers', () => {
 			const definition = buildProgramDefinition(
 				'assert-dup-line',
 				'Assert dup line',
-				createQualificationDefinition('q', 'Q', []),
+				passThroughQualification,
 				buildRatingDefinition('dup-rating', 'Dup rating', [
 					buildLineDefinition('base', 'Base', baseLine.rate),
 					buildLineDefinition('base', 'Base again', baseLine.rate),
@@ -464,7 +467,7 @@ describe('helpers', () => {
 			const definition = buildProgramDefinition(
 				'assert-dup-notice',
 				'Assert dup notice',
-				createQualificationDefinition('q', 'Q', []),
+				passThroughQualification,
 				undefined,
 				{
 					notices: [buildNotice('n', 'First'), buildNotice('n', 'Second')],
@@ -515,19 +518,26 @@ describe('helpers', () => {
 			}
 		})
 
-		it('warns when a program has no rating lines', () => {
+		it('reports an invalid shape when a program rating has no lines', () => {
 			const qualifier = createQualifier()
 			const engine = createReason({
 				reasoners: [createQuantitativeReasoner(), createLogicalReasoner()],
 				bail: false,
 			})
-			const validation = validateProgramDefinition(emptyLinesProgramDefinition, qualifier, engine)
-			expect(validation.warnings).toContain('Program rating has no lines')
+			const definition = buildProgramDefinition(
+				'empty-lines',
+				'Empty lines',
+				passThroughQualification,
+				buildRatingDefinition('empty-rating', 'Empty rating', []),
+			)
+			const validation = validateProgramDefinition(definition, qualifier, engine)
+			expect(validation.valid).toBe(false)
+			expect(validation.errors).toContain('Program definition has an invalid shape')
 			qualifier.destroy()
 			engine.destroy()
 		})
 
-		it('omits empty-lines warning for an eligibility-only definition', () => {
+		it('produces no warnings for an eligibility-only definition', () => {
 			const qualifier = createQualifier()
 			const engine = createReason({
 				reasoners: [createQuantitativeReasoner(), createLogicalReasoner()],
@@ -538,7 +548,7 @@ describe('helpers', () => {
 				qualifier,
 				engine,
 			)
-			expect(validation.warnings).not.toContain('Program rating has no lines')
+			expect(validation.warnings).toEqual([])
 			expect(validation.valid).toBe(true)
 			qualifier.destroy()
 			engine.destroy()
@@ -550,7 +560,7 @@ describe('helpers', () => {
 				reasoners: [createQuantitativeReasoner(), createLogicalReasoner()],
 				bail: false,
 			})
-			const definition = buildProgramDefinition('', '', createQualificationDefinition('q', 'Q', []))
+			const definition = buildProgramDefinition('', '', passThroughQualification)
 			const validation = validateProgramDefinition(definition, qualifier, engine)
 			expect(validation.valid).toBe(false)
 			expect(validation.errors).toContain('Program definition has an invalid shape')
@@ -567,7 +577,7 @@ describe('helpers', () => {
 			const definition = buildProgramDefinition(
 				'dup-line-validate',
 				'Dup line validate',
-				createQualificationDefinition('q', 'Q', []),
+				passThroughQualification,
 				buildRatingDefinition('dup-rating', 'Dup rating', [
 					buildLineDefinition('base', 'Base', baseLine.rate),
 					buildLineDefinition('base', 'Base again', baseLine.rate),
@@ -588,7 +598,7 @@ describe('helpers', () => {
 			const definition = buildProgramDefinition(
 				'dup-notice-validate',
 				'Dup notice validate',
-				createQualificationDefinition('q', 'Q', []),
+				passThroughQualification,
 				undefined,
 				{ notices: [buildNotice('n', 'First'), buildNotice('n', 'Second')] },
 			)
@@ -607,7 +617,7 @@ describe('helpers', () => {
 			const definition = buildProgramDefinition(
 				'missing-scope-validate',
 				'Missing scope validate',
-				createQualificationDefinition('q', 'Q', [], {
+				createQualificationDefinition('q', 'Q', [passThroughPass], {
 					rulings: [createRuling('r', 'p', 'r', 'restriction', { scope: 'ghost' })],
 				}),
 				undefined,
@@ -631,7 +641,7 @@ describe('helpers', () => {
 			const definition = buildProgramDefinition(
 				'no-rating-scope',
 				'No rating scope',
-				createQualificationDefinition('q', 'Q', [], {
+				createQualificationDefinition('q', 'Q', [passThroughPass], {
 					rulings: [createRuling('r', 'p', 'r', 'restriction', { scope: 'base' })],
 				}),
 			)
@@ -650,7 +660,7 @@ describe('helpers', () => {
 			const definition = buildProgramDefinition(
 				'aggregate-fields',
 				'Aggregate fields',
-				createQualificationDefinition('q', 'Q', []),
+				passThroughQualification,
 				undefined,
 				{ aggregate: buildAggregateDefinition([[], 'amount', 'amount'], { partition: [] }) },
 			)
@@ -671,7 +681,7 @@ describe('helpers', () => {
 			const definition = buildProgramDefinition(
 				'gates-no-fields',
 				'Gates no fields',
-				createQualificationDefinition('q', 'Q', []),
+				passThroughQualification,
 				undefined,
 				{ aggregate: buildAggregateDefinition([], { gates: cleanAuthority }) },
 			)
@@ -691,7 +701,9 @@ describe('helpers', () => {
 			const definition = buildProgramDefinition(
 				'nested-q',
 				'Nested Q',
-				createQualificationDefinition('', '', []),
+				createQualificationDefinition('q', 'Q', [passThroughPass], {
+					rulings: [createRuling('r', 'pass-through', 'missing-rule', 'restriction')],
+				}),
 			)
 			const validation = validateProgramDefinition(definition, qualifier, engine)
 			expect(validation.errors.some((error) => error.startsWith('qualification: '))).toBe(true)
@@ -705,7 +717,7 @@ describe('helpers', () => {
 			const definition = buildProgramDefinition(
 				'nested-authority',
 				'Nested authority',
-				createQualificationDefinition('q', 'Q', []),
+				passThroughQualification,
 				undefined,
 				{ authority: cleanAuthority },
 			)
@@ -723,7 +735,7 @@ describe('helpers', () => {
 			const definition = buildProgramDefinition(
 				'nested-gates',
 				'Nested gates',
-				createQualificationDefinition('q', 'Q', []),
+				passThroughQualification,
 				undefined,
 				{ aggregate: buildAggregateDefinition(['amount'], { gates: cleanAuthority }) },
 			)
@@ -1066,13 +1078,15 @@ describe('helpers', () => {
 	})
 
 	describe('integration-shaped helper checks', () => {
-		it('derives unrated for zero-line programs through real qualification', () => {
+		it('derives unrated when every line is scoped out through real qualification', () => {
 			const qualifier = createQualifier()
 			const qualification = qualifier.qualify(
-				eligibleSubject,
-				emptyLinesProgramDefinition.qualification,
+				frameSubject,
+				allLinesScopedOutProgramDefinition.qualification,
 			)
-			expect(deriveStatus(emptyLinesProgramDefinition, qualification, undefined)).toBe('unrated')
+			expect(deriveStatus(allLinesScopedOutProgramDefinition, qualification, undefined)).toBe(
+				'unrated',
+			)
 			qualifier.destroy()
 		})
 
@@ -1497,9 +1511,14 @@ describe('settleQualification', () => {
 			eligibility: 'referral',
 		} as const
 		expect(settleQualification(failed, definition)).toBe(failed)
-		const dangling = createQualificationDefinition('q', 'Q', [], {
-			rulings: [createRuling('x', 'gone', 'x', 'referral')],
-		})
+		const dangling = createQualificationDefinition(
+			'q',
+			'Q',
+			[createLogicalDefinition('p', 'P', [])],
+			{
+				rulings: [createRuling('x', 'gone', 'x', 'referral')],
+			},
+		)
 		const empty = buildQualificationResult({ eligibility: 'eligible' })
 		expect(settleQualification(empty, dangling)).toBe(empty)
 	})
@@ -1878,12 +1897,15 @@ describe('projectDetermination', () => {
 describe('buildRefusedQualification', () => {
 	it('stands in for a refused subject with what the door said and nothing found', () => {
 		const fault = { reason: 'extra', path: 'x' } as const
-		const refused = buildRefusedQualification(createQualificationDefinition('q', 'Q', []), {
-			faults: [fault],
-			repairs: [],
-			defaulted: [],
-			refusals: [{ cause: 'definition' }],
-		})
+		const refused = buildRefusedQualification(
+			createQualificationDefinition('q', 'Q', [passThroughPass]),
+			{
+				faults: [fault],
+				repairs: [],
+				defaulted: [],
+				refusals: [{ cause: 'definition' }],
+			},
+		)
 		expect(refused).toEqual({
 			id: 'q',
 			name: 'Q',
@@ -1974,14 +1996,14 @@ describe('findAggregateGap', () => {
 })
 
 describe('scanProgramShape', () => {
-	const empty = createQualificationDefinition('q', 'Q', [])
+	const empty = passThroughQualification
 
 	it('reads nothing with no shape, and still refuses a shape nested under the program', () => {
 		expect(scanProgramShape(buildProgramDefinition('p', 'P', empty))).toEqual({
 			errors: [],
 			warnings: [],
 		})
-		const nested = createQualificationDefinition('q', 'Q', [], {
+		const nested = createQualificationDefinition('q', 'Q', [passThroughPass], {
 			shape: objectShape({ id: stringShape() }),
 		})
 		expect(scanProgramShape(buildProgramDefinition('p', 'P', nested)).errors).toEqual([
