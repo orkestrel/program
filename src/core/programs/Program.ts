@@ -264,11 +264,14 @@ export class Program implements ProgramInterface {
 	 * Validates this program's definition and every nested definition.
 	 *
 	 * @remarks
-	 * Exact shape is `isProgramDefinition`'s job. This checks the meaning: non-empty id
-	 * and name, every ruling and notice scope naming a rating line, unique non-empty
-	 * aggregate fields, and a non-empty partition field when present. Nested
-	 * qualification validation is delegated to the injected qualifier, and authority
-	 * and aggregate-gate validation to the shared reason engine.
+	 * Exact shape — including non-empty `id`, `name`, `notice.id`, `notice.message`,
+	 * and `aggregate.fields` as structural contract invariants — is
+	 * `isProgramDefinition`'s job (together with `isNotice` and
+	 * `isAggregateDefinition`). This checks the meaning: every ruling and notice
+	 * scope naming a rating line, unique non-empty aggregate-field paths, and a
+	 * non-empty partition field when present. Nested qualification validation is
+	 * delegated to the injected qualifier, and authority and aggregate-gate
+	 * validation to the shared reason engine.
 	 *
 	 * @returns A fresh validation result carrying `valid`, `errors`, and `warnings`
 	 * @throws {@link ProgramError} Thrown when the program has been destroyed

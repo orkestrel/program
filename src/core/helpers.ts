@@ -1442,9 +1442,6 @@ export function validateProgramDefinition(
 	const errors: string[] = []
 	const warnings: string[] = []
 
-	if (definition.id.length === 0) errors.push('Program id must not be empty')
-	if (definition.name.length === 0) errors.push('Program name must not be empty')
-
 	const shaped = scanProgramShape(definition)
 	errors.push(...shaped.errors)
 	warnings.push(...shaped.warnings)
@@ -1534,9 +1531,6 @@ export function validateProgramDefinition(
 			)
 			errors.push(...validation.errors)
 			warnings.push(...validation.warnings)
-			if (aggregate.fields.length === 0) {
-				warnings.push('Aggregate gates are defined without aggregate fields')
-			}
 		}
 	}
 

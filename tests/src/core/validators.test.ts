@@ -103,6 +103,8 @@ describe('validators', () => {
 
 		it('rejects malformed notices', () => {
 			expect(isNotice({ id: 'x' })).toBe(false)
+			expect(isNotice({ id: '', message: 'y' })).toBe(false)
+			expect(isNotice({ id: 'x', message: '' })).toBe(false)
 			expect(isNotice({ id: 'x', message: 'y', extra: true })).toBe(false)
 		})
 
@@ -134,6 +136,7 @@ describe('validators', () => {
 
 		it('rejects malformed aggregate definitions', () => {
 			expect(isAggregateDefinition(null)).toBe(false)
+			expect(isAggregateDefinition({ fields: [] })).toBe(false)
 			expect(isAggregateDefinition({ fields: ['amount'], extra: true })).toBe(false)
 		})
 	})
@@ -146,6 +149,26 @@ describe('validators', () => {
 		it('rejects malformed program definitions', () => {
 			expect(isProgramDefinition(null)).toBe(false)
 			expect(isProgramDefinition({ id: 'x' })).toBe(false)
+			expect(isProgramDefinition({ ...standardProgramDefinition, id: '' })).toBe(false)
+			expect(isProgramDefinition({ ...standardProgramDefinition, name: '' })).toBe(false)
+			expect(
+				isProgramDefinition({
+					...standardProgramDefinition,
+					notices: [{ id: '', message: 'y' }],
+				}),
+			).toBe(false)
+			expect(
+				isProgramDefinition({
+					...standardProgramDefinition,
+					notices: [{ id: 'x', message: '' }],
+				}),
+			).toBe(false)
+			expect(
+				isProgramDefinition({
+					...standardProgramDefinition,
+					aggregate: { fields: [] },
+				}),
+			).toBe(false)
 			expect(
 				isProgramDefinition({
 					...standardProgramDefinition,

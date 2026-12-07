@@ -561,10 +561,11 @@ describe('Program', () => {
 	describe('validation result', () => {
 		it('returns a populated validation that reason accepts', () => {
 			const definition = buildProgramDefinition(
-				'',
-				'',
+				'invalid-populated',
+				'Invalid populated',
 				createQualificationDefinition('qualification', 'Qualification', []),
 				buildRatingDefinition('rating', 'Rating', []),
+				{ authority: cleanAuthority },
 			)
 			const program = createProgram(definition, { validate: false })
 			const result = program.validate()

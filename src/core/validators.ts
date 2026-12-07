@@ -17,6 +17,8 @@ import {
 	arrayOf,
 	isBoolean,
 	isJSONValue,
+	isNonEmptyArray,
+	isNonEmptyString,
 	isNumber,
 	isString,
 	literalOf,
@@ -90,6 +92,9 @@ export const isProgramEffect: Guard<ProgramEffect> = literalOf('notice', 'limit'
 /**
  * Determines whether a value is an exact {@link Notice} record.
  *
+ * @remarks
+ * Requires non-empty `id` and `message` strings.
+ *
  * @param value - The candidate value
  * @returns True if `value` is a {@link Notice}; false otherwise
  *
@@ -101,11 +106,16 @@ export const isProgramEffect: Guard<ProgramEffect> = literalOf('notice', 'limit'
  * ```
  */
 export function isNotice(value: unknown): value is Notice {
-	return recordOf({ id: isString, message: isString, scope: isString }, ['scope'])(value)
+	return recordOf({ id: isNonEmptyString, message: isNonEmptyString, scope: isString }, ['scope'])(
+		value,
+	)
 }
 
 /**
  * Determines whether a value is an exact {@link AggregateDefinition} record.
+ *
+ * @remarks
+ * Requires at least one {@link FieldPath} in `fields`.
  *
  * @param value - The candidate value
  * @returns True if `value` is an {@link AggregateDefinition}; false otherwise
@@ -119,7 +129,11 @@ export function isNotice(value: unknown): value is Notice {
  */
 export function isAggregateDefinition(value: unknown): value is AggregateDefinition {
 	return recordOf(
-		{ fields: arrayOf(isFieldPath), partition: isFieldPath, gates: isLogicalDefinition },
+		{
+			fields: whereOf(arrayOf(isFieldPath), isNonEmptyArray),
+			partition: isFieldPath,
+			gates: isLogicalDefinition,
+		},
 		['partition', 'gates'],
 	)(value)
 }
@@ -128,8 +142,8 @@ export function isAggregateDefinition(value: unknown): value is AggregateDefinit
  * Determines whether a value is an exact {@link ProgramDefinition} record.
  *
  * @remarks
- * `rating` is optional — an omitted `rating` authors an eligibility-only
- * program (see {@link ProgramDefinition}).
+ * Requires non-empty `id` and `name` strings. `rating` is optional — an omitted
+ * `rating` authors an eligibility-only program (see {@link ProgramDefinition}).
  *
  * @param value - The candidate value
  * @returns True if `value` is a {@link ProgramDefinition}; false otherwise
@@ -144,8 +158,8 @@ export function isAggregateDefinition(value: unknown): value is AggregateDefinit
 export function isProgramDefinition(value: unknown): value is ProgramDefinition {
 	return recordOf(
 		{
-			id: isString,
-			name: isString,
+			id: isNonEmptyString,
+			name: isNonEmptyString,
 			description: isString,
 			qualification: isQualificationDefinition,
 			rating: isRatingDefinition,

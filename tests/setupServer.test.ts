@@ -43,7 +43,7 @@ describe('buildInvalidProgramDefinition', () => {
 		const invalid = buildInvalidProgramDefinition()
 		expect(invalid.id).toBe('invalid')
 		expect(invalid.name).toBe('')
-		expect(() => createProgram(invalid)).toThrow('Program name must not be empty')
+		expect(() => createProgram(invalid)).toThrow('Program definition has an invalid shape')
 	})
 })
 

@@ -97,7 +97,13 @@ export interface ProgramInput {
 	readonly shape?: ContractShape
 }
 
-/** Describes an authored, unconditional program notice. */
+/**
+ * Describes an authored, unconditional program notice.
+ *
+ * @remarks
+ * Non-empty `id` and `message` strings are structural contract invariants
+ * enforced by {@link isNotice} and {@link noticeShape}.
+ */
 export interface Notice {
 	readonly id: string
 	readonly message: string
@@ -122,7 +128,13 @@ export interface Determination {
 	readonly checks: readonly CheckResult[]
 }
 
-/** Describes batch aggregate fields, an optional partition field, and optional gates. */
+/**
+ * Describes batch aggregate fields, an optional partition field, and optional gates.
+ *
+ * @remarks
+ * A non-empty `fields` list is a structural contract invariant enforced by
+ * {@link isAggregateDefinition} and {@link createProgramDefinitionShape}.
+ */
 export interface AggregateDefinition {
 	readonly fields: readonly FieldPath[]
 	readonly partition?: FieldPath
@@ -153,6 +165,10 @@ export interface Tally {
  * Describes a pure authored program definition.
  *
  * @remarks
+ * Non-empty `id`, `name`, `notice.id`, `notice.message`, and `aggregate.fields`
+ * are structural contract invariants enforced by {@link isProgramDefinition},
+ * {@link isNotice}, and {@link isAggregateDefinition} (and in lockstep by
+ * {@link createProgramDefinitionShape} and {@link noticeShape}).
  * `qualification` runs first through `@orkestrel/qualifier`; `rating` runs only
  * over the lines scoped eligibility left standing, through `@orkestrel/rater`.
  * `authority` (a logical definition) runs last, over the assembled result
@@ -369,11 +385,14 @@ export interface ProgramInterface {
 	 * Validates this program's definition and every nested definition.
 	 *
 	 * @remarks
-	 * Exact shape is `isProgramDefinition`'s job. This checks the meaning: non-empty id
-	 * and name, every ruling and notice scope naming a rating line, unique non-empty
-	 * aggregate fields, and a non-empty partition field when present. Nested
-	 * qualification validation is delegated to the injected qualifier, and authority
-	 * and aggregate-gate validation to the shared reason engine.
+	 * Exact shape — including non-empty `id`, `name`, `notice.id`, `notice.message`,
+	 * and `aggregate.fields` as structural contract invariants — is
+	 * `isProgramDefinition`'s job (together with `isNotice` and
+	 * `isAggregateDefinition`). This checks the meaning: every ruling and notice
+	 * scope naming a rating line, unique non-empty aggregate-field paths, and a
+	 * non-empty partition field when present. Nested qualification validation is
+	 * delegated to the injected qualifier, and authority and aggregate-gate
+	 * validation to the shared reason engine.
 	 *
 	 * @returns A fresh validation result carrying `valid`, `errors`, and `warnings`
 	 * @throws {@link ProgramError} Thrown when the program has been destroyed

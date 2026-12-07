@@ -35,8 +35,8 @@ import { DISPOSITIONS, PROGRAM_EFFECTS, STATUSES } from './constants.js'
 
 /** Describes a `Notice`. */
 export const noticeShape: ContractShape = objectShape({
-	id: stringShape(),
-	message: stringShape(),
+	id: stringShape({ min: 1 }),
+	message: stringShape({ min: 1 }),
 	scope: optionalShape(stringShape()),
 })
 
@@ -60,8 +60,8 @@ export const noticeShape: ContractShape = objectShape({
 export function createProgramDefinitionShape(): ContractShape {
 	const logical = createLogicalDefinitionShape()
 	return objectShape({
-		id: stringShape(),
-		name: stringShape(),
+		id: stringShape({ min: 1 }),
+		name: stringShape({ min: 1 }),
 		description: optionalShape(stringShape()),
 		qualification: createQualificationDefinitionShape(),
 		rating: optionalShape(ratingDefinitionShape),
@@ -69,7 +69,7 @@ export function createProgramDefinitionShape(): ContractShape {
 		authority: optionalShape(logical),
 		aggregate: optionalShape(
 			objectShape({
-				fields: arrayShape(fieldPathShape),
+				fields: arrayShape(fieldPathShape, { min: 1 }),
 				partition: optionalShape(fieldPathShape),
 				gates: optionalShape(logical),
 			}),

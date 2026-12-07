@@ -544,7 +544,7 @@ describe('helpers', () => {
 			engine.destroy()
 		})
 
-		it('reports empty id and name errors', () => {
+		it('reports an invalid shape on empty id and name', () => {
 			const qualifier = createQualifier()
 			const engine = createReason({
 				reasoners: [createQuantitativeReasoner(), createLogicalReasoner()],
@@ -552,8 +552,8 @@ describe('helpers', () => {
 			})
 			const definition = buildProgramDefinition('', '', createQualificationDefinition('q', 'Q', []))
 			const validation = validateProgramDefinition(definition, qualifier, engine)
-			expect(validation.errors).toContain('Program id must not be empty')
-			expect(validation.errors).toContain('Program name must not be empty')
+			expect(validation.valid).toBe(false)
+			expect(validation.errors).toContain('Program definition has an invalid shape')
 			qualifier.destroy()
 			engine.destroy()
 		})
@@ -662,7 +662,7 @@ describe('helpers', () => {
 			engine.destroy()
 		})
 
-		it('warns when aggregate gates are defined without aggregate fields', () => {
+		it('reports an invalid shape when aggregate fields are empty', () => {
 			const qualifier = createQualifier()
 			const engine = createReason({
 				reasoners: [createQuantitativeReasoner(), createLogicalReasoner()],
@@ -676,7 +676,8 @@ describe('helpers', () => {
 				{ aggregate: buildAggregateDefinition([], { gates: cleanAuthority }) },
 			)
 			const validation = validateProgramDefinition(definition, qualifier, engine)
-			expect(validation.warnings).toContain('Aggregate gates are defined without aggregate fields')
+			expect(validation.valid).toBe(false)
+			expect(validation.errors).toContain('Program definition has an invalid shape')
 			qualifier.destroy()
 			engine.destroy()
 		})
@@ -689,7 +690,7 @@ describe('helpers', () => {
 			})
 			const definition = buildProgramDefinition(
 				'nested-q',
-				'',
+				'Nested Q',
 				createQualificationDefinition('', '', []),
 			)
 			const validation = validateProgramDefinition(definition, qualifier, engine)
