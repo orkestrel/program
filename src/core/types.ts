@@ -200,6 +200,20 @@ export interface ProgramDefinition {
 	readonly shape?: ContractShape
 }
 
+/** Carries optional overrides merged over a {@link ProgramDefinition}. */
+export interface ProgramExtension {
+	readonly id?: string
+	readonly name?: string
+	readonly description?: string
+	readonly qualification?: QualificationDefinition
+	readonly rating?: RatingDefinition
+	readonly notices?: readonly Notice[]
+	readonly authority?: LogicalDefinition
+	readonly aggregate?: AggregateDefinition
+	readonly metadata?: JSONValue
+	readonly shape?: ContractShape
+}
+
 /**
  * Describes one subject's complete program outcome.
  *
@@ -491,6 +505,13 @@ export type ProgramManagerEventMap = {
 	readonly destroy: readonly []
 }
 
+/** Describes a serializable snapshot of a {@link ProgramManagerInterface}. */
+export interface ProgramManagerSnapshot {
+	readonly programs: readonly ProgramDefinition[]
+	readonly validate: boolean
+	readonly trace: boolean
+}
+
 /**
  * Describes the options for `createProgramManager` / the `ProgramManager` constructor.
  *
@@ -498,18 +519,21 @@ export type ProgramManagerEventMap = {
  * `qualifier` — an injected, caller-owned qualifier; created and owned when
  * omitted. `rater` — an injected, caller-owned rater; created and owned when
  * omitted. `engine` — an injected, caller-owned reason engine; created and
- * owned when omitted. `programs` — seed definitions compiled in order.
+ * owned when omitted. `snapshot` — an optional serialized snapshot to restore
+ * compiled programs and default flags from before appending `programs`.
+ * `programs` — seed definitions compiled in order.
  * `validate` — if `true`, the manager validates each seeded and added
  * definition; if `false`, it compiles each definition unvalidated.
- * Default: {@link DEFAULT_PROGRAM_VALIDATE}. `trace` — if `true`, owned
+ * Default: `snapshot.validate` or {@link DEFAULT_PROGRAM_VALIDATE}. `trace` — if `true`, owned
  * components and compiled programs record reasoning traces; if `false`, traces
- * are suppressed. Default: `DEFAULT_TRACE` (`true`). `on` — initial emitter hooks.
+ * are suppressed. Default: `snapshot.trace` or `DEFAULT_TRACE` (`true`). `on` — initial emitter hooks.
  * `error` — the emitter's listener-error handler.
  */
 export interface ProgramManagerOptions {
 	readonly qualifier?: QualifierInterface
 	readonly rater?: RaterInterface
 	readonly engine?: ReasonInterface
+	readonly snapshot?: ProgramManagerSnapshot
 	readonly programs?: readonly ProgramDefinition[]
 	readonly validate?: boolean
 	readonly trace?: boolean
@@ -679,6 +703,23 @@ export interface ProgramManagerInterface {
 	 * ```
 	 */
 	remove(): void
+	/**
+	 * Returns a serializable snapshot of the manager's programs and configuration.
+	 *
+	 * @returns A fresh {@link ProgramManagerSnapshot}
+	 * @throws {@link ProgramError} Thrown when the manager has been destroyed
+	 * (`'DESTROYED'`).
+	 *
+	 * @example
+	 * ```ts
+	 * import { createProgramManager } from '@orkestrel/program'
+	 *
+	 * const manager = createProgramManager({ programs: [definition] })
+	 * manager.snapshot().programs.length // 1
+	 * manager.destroy()
+	 * ```
+	 */
+	snapshot(): ProgramManagerSnapshot
 	/**
 	 * Destroys this manager, idempotently.
 	 *

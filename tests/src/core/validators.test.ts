@@ -15,6 +15,7 @@ import {
 	isNotice,
 	isProgramDefinition,
 	isProgramEffect,
+	isProgramManagerSnapshot,
 	isProgramResult,
 	isProgramSums,
 	isStatus,
@@ -545,6 +546,33 @@ describe('validators', () => {
 		it('refuses every hostile value without throwing', () => {
 			for (const [index, value] of createHostileValues().entries()) {
 				const outcome = attempt(() => isAggregateSummary(value))
+				expect(() => {
+					if (!outcome.success) throw outcome.error
+				}, `hostile value ${index}`).not.toThrow()
+				const accepted = outcome.success ? outcome.value : undefined
+				expect(accepted, `hostile value ${index}`).toBe(false)
+			}
+		})
+	})
+
+	describe('isProgramManagerSnapshot', () => {
+		it('accepts valid exact snapshots and refuses wrong shapes, extra keys, or arrays', () => {
+			const snapshot = {
+				programs: [standardProgramDefinition],
+				validate: true,
+				trace: false,
+			}
+			expect(isProgramManagerSnapshot(snapshot)).toBe(true)
+			expect(isProgramManagerSnapshot({ ...snapshot, extra: true })).toBe(false)
+			expect(isProgramManagerSnapshot({ ...snapshot, validate: 'yes' })).toBe(false)
+			expect(isProgramManagerSnapshot({ ...snapshot, trace: 1 })).toBe(false)
+			expect(isProgramManagerSnapshot({ ...snapshot, programs: [{}] })).toBe(false)
+			expect(isProgramManagerSnapshot([])).toBe(false)
+		})
+
+		it('refuses every hostile value without throwing', () => {
+			for (const [index, value] of createHostileValues().entries()) {
+				const outcome = attempt(() => isProgramManagerSnapshot(value))
 				expect(() => {
 					if (!outcome.success) throw outcome.error
 				}, `hostile value ${index}`).not.toThrow()

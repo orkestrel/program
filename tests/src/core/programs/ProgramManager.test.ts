@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { buildProgramDefinition, createProgramManager } from '@src/core'
+import {
+	buildProgramDefinition,
+	createProgramManager,
+	parseProgramManagerSnapshot,
+} from '@src/core'
 import { createQualifier } from '@orkestrel/qualifier'
 import { createRater } from '@orkestrel/rater'
 import { createLogicalReasoner, createQuantitativeReasoner, createReason } from '@orkestrel/reason'
@@ -370,6 +374,62 @@ describe('ProgramManager', () => {
 				),
 			).toMatchObject({ code: 'DEFINITION' })
 			expect(badDestroyed.count).toBe(1)
+		})
+	})
+
+	describe('snapshot and restore', () => {
+		it('round-trips compiled programs and flags across JSON and lets options override snapshot defaults', () => {
+			const first = buildStandardProgramDefinition('first')
+			const second = buildStandardProgramDefinition('second')
+			const origin = createProgramManager({
+				programs: [first],
+				validate: false,
+				trace: false,
+			})
+			const raw = origin.snapshot()
+			// Mutating the returned snapshot does not alter the live manager.
+			Reflect.apply(Array.prototype.pop, raw.programs, [])
+			expect(origin.count).toBe(1)
+
+			const json = JSON.stringify(origin.snapshot())
+			origin.destroy()
+			expect(() => origin.snapshot()).toThrow(expect.objectContaining({ code: 'DESTROYED' }))
+
+			const parsed = parseProgramManagerSnapshot(json)
+			if (parsed === undefined) throw new Error('expected valid snapshot')
+			const restored = createProgramManager({
+				snapshot: parsed,
+				programs: [second],
+			})
+			try {
+				expect(restored.programs().map((entry) => entry.id)).toEqual(['first', 'second'])
+				const result = restored.program('first')?.execute(eligibleSubject)
+				expect(result?.trace).toEqual([])
+				expect(restored.snapshot().validate).toBe(false)
+				expect(restored.snapshot().trace).toBe(false)
+			} finally {
+				restored.destroy()
+			}
+
+			const overridden = createProgramManager({
+				snapshot: parsed,
+				validate: true,
+				trace: true,
+			})
+			try {
+				const result = overridden.program('first')?.execute(eligibleSubject)
+				expect((result?.trace.length ?? 0) > 0).toBe(true)
+				expect(overridden.snapshot().validate).toBe(true)
+				expect(overridden.snapshot().trace).toBe(true)
+			} finally {
+				overridden.destroy()
+			}
+		})
+
+		it('rejects malformed snapshot options through resolveOptions', () => {
+			expect(
+				captureError(() => Reflect.apply(createProgramManager, undefined, [{ snapshot: {} }])),
+			).toBeDefined()
 		})
 	})
 })

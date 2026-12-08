@@ -46,6 +46,7 @@ import {
 	createProgram,
 	deriveStatus,
 	eligibilityToDisposition,
+	extendProgramDefinition,
 	faultToRefusal,
 	findAggregateGap,
 	findMissingScopes,
@@ -2154,5 +2155,57 @@ describe('scanProgramShape', () => {
 		} finally {
 			program.destroy()
 		}
+	})
+})
+
+describe('extendProgramDefinition', () => {
+	it('replaces matching notices in place, appends new notices, omits absent optional keys, and leaves frozen inputs unmutated', () => {
+		const first = buildNotice('min', 'Original minimum')
+		const second = buildNotice('cap', 'Cap applies', { scope: 'base' })
+		const base = Object.freeze(
+			buildProgramDefinition(
+				'p1',
+				'Original',
+				passThroughQualification,
+				buildRatingDefinition('r', 'R', [baseLine]),
+				{
+					description: 'Base program',
+					notices: Object.freeze([first, second]),
+					metadata: { tier: 1 },
+				},
+			),
+		)
+
+		const extended = extendProgramDefinition(base, {
+			name: 'Extended',
+			notices: [
+				buildNotice('min', 'Updated minimum', { scope: 'base' }),
+				buildNotice('audit', 'Audit required'),
+			],
+		})
+
+		expect(extended.id).toBe('p1')
+		expect(extended.name).toBe('Extended')
+		expect(extended.description).toBe('Base program')
+		expect(extended.metadata).toEqual({ tier: 1 })
+		expect(extended.metadata).not.toBe(base.metadata)
+		expect('authority' in extended).toBe(false)
+		expect('aggregate' in extended).toBe(false)
+		expect('shape' in extended).toBe(false)
+		expect(extended.notices?.map((notice) => [notice.id, notice.message, notice.scope])).toEqual([
+			['min', 'Updated minimum', 'base'],
+			['cap', 'Cap applies', 'base'],
+			['audit', 'Audit required', undefined],
+		])
+		expect(base.notices?.length).toBe(2)
+		expect(base.notices?.[0]?.message).toBe('Original minimum')
+
+		const bare = extendProgramDefinition(
+			buildProgramDefinition('bare', 'Bare', passThroughQualification),
+			{ description: 'With description' },
+		)
+		expect('notices' in bare).toBe(false)
+		expect('rating' in bare).toBe(false)
+		expect('metadata' in bare).toBe(false)
 	})
 })

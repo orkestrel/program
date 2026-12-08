@@ -9,6 +9,7 @@ import type {
 	Notice,
 	ProgramDefinition,
 	ProgramEffect,
+	ProgramManagerSnapshot,
 	ProgramResult,
 	Status,
 	Tally,
@@ -395,4 +396,25 @@ export const isAggregateResult: Guard<AggregateResult> = objectOf({
 	faults: arrayOf(isAuditFault),
 	repairs: arrayOf(isAuditFault),
 	defaulted: arrayOf(isFieldPath),
+})
+
+/**
+ * Determines whether a value is an exact {@link ProgramManagerSnapshot} record.
+ *
+ * @param value - The candidate value
+ * @returns True if `value` is a {@link ProgramManagerSnapshot}; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { createProgramManager, isProgramManagerSnapshot } from '@orkestrel/program'
+ *
+ * const manager = createProgramManager()
+ * isProgramManagerSnapshot(manager.snapshot()) // true
+ * manager.destroy()
+ * ```
+ */
+export const isProgramManagerSnapshot: Guard<ProgramManagerSnapshot> = recordOf({
+	programs: arrayOf(isProgramDefinition),
+	validate: isBoolean,
+	trace: isBoolean,
 })

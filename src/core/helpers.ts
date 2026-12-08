@@ -29,6 +29,7 @@ import type {
 	Notice,
 	NoticeInput,
 	ProgramDefinition,
+	ProgramExtension,
 	ProgramInput,
 	ProgramPart,
 	ProgramResult,
@@ -45,6 +46,7 @@ import {
 	isString,
 	numberShape,
 	objectShape,
+	pickDefined,
 	preview,
 	resolveField,
 	stringShape,
@@ -2083,5 +2085,61 @@ export function buildAggregateDefinition(
 		fields: [...fields],
 		...(input?.partition === undefined ? {} : { partition: input.partition }),
 		...(input?.gates === undefined ? {} : { gates: input.gates }),
+	}
+}
+
+/**
+ * Extends a {@link ProgramDefinition} copy-on-write, replacing matching notices by id and appending new ones.
+ *
+ * @param definition - The base program definition
+ * @param changes - Partial field overrides and additional or replacement notices
+ * @returns A fresh program definition with the merged fields and notices
+ *
+ * @example
+ * ```ts
+ * import { buildNotice, extendProgramDefinition } from '@orkestrel/program'
+ *
+ * extendProgramDefinition(definition, { notices: [buildNotice('min', 'Minimum applies')] }).notices?.length
+ * ```
+ */
+export function extendProgramDefinition(
+	definition: ProgramDefinition,
+	changes: ProgramExtension,
+): ProgramDefinition {
+	const notices: Notice[] | undefined =
+		changes.notices === undefined && definition.notices === undefined
+			? undefined
+			: [...(definition.notices ?? [])]
+	if (changes.notices !== undefined && notices !== undefined) {
+		const noticeIndexById = new Map<string, number>()
+		for (let i = 0; i < notices.length; i += 1) {
+			const entry = notices[i]
+			if (entry !== undefined) noticeIndexById.set(entry.id, i)
+		}
+		for (const incoming of changes.notices) {
+			const existing = noticeIndexById.get(incoming.id)
+			if (existing !== undefined) {
+				notices[existing] = incoming
+			} else {
+				noticeIndexById.set(incoming.id, notices.length)
+				notices.push(incoming)
+			}
+		}
+	}
+	const metadata = changes.metadata ?? definition.metadata
+	const optionals = pickDefined({
+		description: changes.description ?? definition.description,
+		rating: changes.rating ?? definition.rating,
+		notices,
+		authority: changes.authority ?? definition.authority,
+		aggregate: changes.aggregate ?? definition.aggregate,
+		metadata: metadata === undefined ? undefined : structuredClone(metadata),
+		shape: changes.shape ?? definition.shape,
+	})
+	return {
+		id: changes.id ?? definition.id,
+		name: changes.name ?? definition.name,
+		qualification: changes.qualification ?? definition.qualification,
+		...optionals,
 	}
 }

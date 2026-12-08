@@ -9,10 +9,10 @@ import type {
 	ProgramManagerEventMap,
 	ProgramManagerInterface,
 	ProgramManagerOptions,
+	ProgramManagerSnapshot,
 } from '../types.js'
 import { Emitter } from '@orkestrel/emitter'
 import {
-	defaultOption,
 	isArray,
 	isBoolean,
 	isFunction,
@@ -36,6 +36,7 @@ import {
 import { DEFAULT_PROGRAM_VALIDATE } from '../constants.js'
 import { ProgramError } from '../errors.js'
 import { createProgram } from '../factories.js'
+import { isProgramManagerSnapshot } from '../validators.js'
 
 /**
  * Manages compiled {@link ProgramInterface} programs in order, sharing one
@@ -107,15 +108,16 @@ export class ProgramManager implements ProgramManagerInterface {
 						isFunction(Reflect.get(value, 'reason')) &&
 						isFunction(Reflect.get(value, 'validate')),
 				),
+				snapshot: optionalOption(isProgramManagerSnapshot),
 				programs: optionalOption((value): value is readonly ProgramDefinition[] => isArray(value)),
-				validate: defaultOption(isBoolean, DEFAULT_PROGRAM_VALIDATE),
-				trace: defaultOption(isBoolean, DEFAULT_TRACE),
+				validate: optionalOption(isBoolean),
+				trace: optionalOption(isBoolean),
 			} satisfies OptionFieldsFor<ProgramManagerOptions>,
 			{ door: 'ProgramManager' },
 		)
 		this.#emitter = new Emitter(pickDefined({ on: resolved.on, error: resolved.error }))
-		this.#validate = resolved.validate
-		this.#trace = resolved.trace
+		this.#validate = resolved.validate ?? resolved.snapshot?.validate ?? DEFAULT_PROGRAM_VALIDATE
+		this.#trace = resolved.trace ?? resolved.snapshot?.trace ?? DEFAULT_TRACE
 		this.#engineOwned = resolved.engine === undefined
 		this.#qualifierOwned = resolved.qualifier === undefined
 		this.#raterOwned = resolved.rater === undefined
@@ -123,30 +125,31 @@ export class ProgramManager implements ProgramManagerInterface {
 			resolved.engine ??
 			createReason({
 				reasoners: [
-					createQuantitativeReasoner({ trace: resolved.trace }),
-					createLogicalReasoner({ trace: resolved.trace }),
-					createSymbolicReasoner({ trace: resolved.trace }),
-					createDeductiveReasoner({ trace: resolved.trace }),
+					createQuantitativeReasoner({ trace: this.#trace }),
+					createLogicalReasoner({ trace: this.#trace }),
+					createSymbolicReasoner({ trace: this.#trace }),
+					createDeductiveReasoner({ trace: this.#trace }),
 				],
 				bail: false,
-				validate: resolved.validate,
+				validate: this.#validate,
 			})
 		this.#qualifier =
 			resolved.qualifier ??
 			(this.#engineOwned && this.#validate
-				? createQualifier({ validate: true, trace: resolved.trace })
+				? createQualifier({ validate: true, trace: this.#trace })
 				: createQualifier({
 						engine: this.#engine,
-						validate: resolved.validate,
-						trace: resolved.trace,
+						validate: this.#validate,
+						trace: this.#trace,
 					}))
 		this.#rater =
 			resolved.rater ??
 			(this.#engineOwned && this.#validate
-				? createRater({ trace: resolved.trace })
-				: createRater({ engine: this.#engine, trace: resolved.trace }))
+				? createRater({ trace: this.#trace })
+				: createRater({ engine: this.#engine, trace: this.#trace }))
 
 		try {
+			for (const definition of resolved.snapshot?.programs ?? []) this.add(definition)
 			for (const definition of resolved.programs ?? []) this.add(definition)
 		} catch (error) {
 			this.destroy()
@@ -390,6 +393,31 @@ export class ProgramManager implements ProgramManagerInterface {
 			return Iterator.from(input).reduce((removed, id) => this.#removeOne(id) && removed, true)
 		}
 		if (isString(input)) return this.#removeOne(input)
+	}
+
+	/**
+	 * Returns a serializable snapshot of the manager's programs and configuration.
+	 *
+	 * @returns A fresh {@link ProgramManagerSnapshot}
+	 * @throws {@link ProgramError} Thrown when the manager has been destroyed
+	 * (`'DESTROYED'`).
+	 *
+	 * @example
+	 * ```ts
+	 * import { createProgramManager } from '@orkestrel/program'
+	 *
+	 * const manager = createProgramManager({ programs: [definition] })
+	 * manager.snapshot().programs.length // 1
+	 * manager.destroy()
+	 * ```
+	 */
+	snapshot(): ProgramManagerSnapshot {
+		this.#alive()
+		return {
+			programs: this.#programs.map((program) => structuredClone(program.definition)),
+			validate: this.#validate,
+			trace: this.#trace,
+		}
 	}
 
 	/**
