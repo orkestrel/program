@@ -17,12 +17,15 @@ import { ProgramManager } from './programs/ProgramManager.js'
  * @remarks
  * If `options.validate` is `true`, the program validates the definition at
  * construction; if `false`, it compiles the definition unvalidated. Default:
- * {@link DEFAULT_PROGRAM_VALIDATE}. A standalone program creates and owns one
- * shared quantitative-plus-logical reason engine and injects it into the qualifier
- * and rater it creates; injected dependencies remain caller-owned.
+ * {@link DEFAULT_PROGRAM_VALIDATE}. Under default validated construction a standalone
+ * program creates and owns one four-reasoner engine (`quantitative`, `logical`, `symbolic`,
+ * `deductive`; `bail: false`) for authority and aggregate gates while letting its owned qualifier
+ * and rater use their own compiled fast paths. When a custom `engine` is injected or `validate`
+ * is `false`, owned qualifier and rater instances share that engine; injected dependencies remain
+ * caller-owned.
  *
  * @param definition - The authored program definition
- * @param options - Optional injected qualifier, rater, engine, validation, and emitter hooks
+ * @param options - Optional injected qualifier, rater, engine, validation, trace, and emitter hooks
  * @returns A {@link ProgramInterface}
  *
  * @example Compile a program and a manager
@@ -55,7 +58,7 @@ export function createProgram(
  * them into every compiled program, so a batch of definitions shares one engine.
  * Seed definitions are compiled in order.
  *
- * @param options - Optional injected qualifier, rater, engine, seed programs, validation, and emitter hooks
+ * @param options - Optional injected qualifier, rater, engine, seed programs, validation, trace, and emitter hooks
  * @returns A {@link ProgramManagerInterface}
  *
  * @example

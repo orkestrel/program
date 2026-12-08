@@ -8,11 +8,14 @@ import {
 import {
 	createProgram,
 	createProgramDefinitionContract,
+	isAggregateSummary,
 	isProgramDefinition,
 	isProgramResult,
 	isAggregateResult,
 	programResultContract,
+	aggregateSummaryContract,
 	aggregateResultContract,
+	projectAggregateSummary,
 	projectProgramResult,
 	projectAggregateResult,
 } from '@src/core'
@@ -86,6 +89,7 @@ describe('standing guard contract table', () => {
 				expected: ['a', 'b'],
 			})
 			expect(programResultContract.is(projectProgramResult(single))).toBe(true)
+			expect(aggregateSummaryContract.is(projectAggregateSummary(batch))).toBe(true)
 			expect(aggregateResultContract.is(projectAggregateResult(batch))).toBe(true)
 			expect(programResultContract.is(single)).toBe(true)
 			for (const reason of ['unrecognized', undefined]) {
@@ -108,6 +112,8 @@ describe('standing guard contract table', () => {
 					expect(isProgramResult(single)).toBe(true)
 					expect(programResultContract.is(projectProgramResult(single))).toBe(true)
 					expect(isAggregateResult(batch)).toBe(true)
+					expect(isAggregateSummary(batch)).toBe(true)
+					expect(aggregateSummaryContract.is(projectAggregateSummary(batch))).toBe(true)
 					expect(aggregateResultContract.is(projectAggregateResult(batch))).toBe(true)
 				}
 			} finally {

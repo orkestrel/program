@@ -23,6 +23,7 @@ import type {
 	AggregateInput,
 	AggregateProjection,
 	AggregateResult,
+	AggregateSummary,
 	Determination,
 	Disposition,
 	Notice,
@@ -156,10 +157,22 @@ export function selectProgramLines(
 	lines: readonly LineDefinition[],
 	scopes: Readonly<Record<string, Eligibility>>,
 ): readonly LineDefinition[] {
-	return lines.filter((line) => {
-		const eligibility = scopes[line.id]
-		return eligibility !== 'ineligible' && eligibility !== 'referral'
-	})
+	for (let index = 0; index < lines.length; index++) {
+		const line = lines[index]
+		if (line === undefined) continue
+		const eligibility = Object.hasOwn(scopes, line.id) ? scopes[line.id] : undefined
+		if (eligibility === 'ineligible' || eligibility === 'referral') {
+			const kept = lines.slice(0, index)
+			for (let tail = index + 1; tail < lines.length; tail++) {
+				const candidate = lines[tail]
+				if (candidate === undefined) continue
+				const next = Object.hasOwn(scopes, candidate.id) ? scopes[candidate.id] : undefined
+				if (next !== 'ineligible' && next !== 'referral') kept.push(candidate)
+			}
+			return kept
+		}
+	}
+	return lines
 }
 
 /**
@@ -609,8 +622,11 @@ export function settleRating(result: RatingResult, lines: readonly LineDefinitio
 				findDuplicates(group.factors).map((factor) => ({ group: group.id, factor })),
 			),
 		]
+		const valueRefusal: readonly ReasonRefusal[] = isFiniteNumber(value)
+			? []
+			: [{ cause: 'malformed', actual: value }]
 		const worksheet = settleVerdict(line.worksheet, [
-			...(isFiniteNumber(value) ? [] : [{ cause: 'malformed', actual: value } as const]),
+			...valueRefusal,
 			...[...omitted, ...repeated].map((entry): ReasonRefusal => ({
 				cause: 'malformed',
 				...entry,
@@ -1213,10 +1229,51 @@ export function projectDetermination(determination: Determination): Determinatio
 }
 
 /**
- * Projects a batch result to the JSON its contract reads.
+ * Projects an {@link AggregateSummary} to JSON so non-finite numbers and cyclic
+ * or non-JSON values conform to `aggregateSummaryShape`.
  *
- * @param result - The aggregate result
- * @returns Its JSON projection, which `aggregateResultContract` admits
+ * @param summary - The aggregate summary to project
+ * @returns A JSON projection matching `aggregateSummaryContract`, or `undefined` if projection drops the root
+ *
+ * @example
+ * ```ts
+ * import { aggregateSummaryContract, projectAggregateSummary } from '@orkestrel/program'
+ *
+ * aggregateSummaryContract.is(projectAggregateSummary(summary)) // true
+ * ```
+ */
+export function projectAggregateSummary(summary: AggregateSummary): JSONValue | undefined {
+	return projectValue(
+		{
+			id: summary.id,
+			name: summary.name,
+			determinations: summary.determinations.map((entry) => projectDetermination(entry)),
+			groups: summary.groups,
+			tallies: summary.tallies,
+			count: summary.count,
+			sums: summary.sums,
+			success: summary.success,
+			trace: summary.trace,
+			refusals: summary.refusals.map((refusal) => projectRefusal(refusal)),
+			faults: summary.faults,
+			repairs: summary.repairs,
+			defaulted: summary.defaulted,
+		},
+		new Set(),
+		{ left: Number.POSITIVE_INFINITY },
+	)
+}
+
+/**
+ * Projects an {@link AggregateResult} to JSON so non-finite numbers and cyclic
+ * or non-JSON values conform to `aggregateResultShape`.
+ *
+ * @remarks
+ * Projects nested program results, determinations, and refusals explicitly so
+ * cyclic objects inside check `actual` values cannot escape.
+ *
+ * @param result - The aggregate result to project
+ * @returns A JSON projection matching `aggregateResultContract`, or `undefined` if projection drops the root
  *
  * @example
  * ```ts
@@ -1302,13 +1359,31 @@ export function buildQualificationSubject(
  * ```
  */
 export function findMissingScopes(definition: ProgramDefinition): readonly string[] {
-	const ids = new Set((definition.rating?.lines ?? []).map((line) => line.id))
+	const rawLines: readonly unknown[] =
+		isRecord(definition.rating) && isArray<unknown>(definition.rating.lines)
+			? definition.rating.lines
+			: []
+	const ids = new Set(
+		rawLines
+			.filter(isRecord)
+			.map((line) => line.id)
+			.filter(isString),
+	)
 	const missing = new Set<string>()
-	for (const ruling of definition.qualification.rulings ?? []) {
-		if (ruling.scope !== undefined && !ids.has(ruling.scope)) missing.add(ruling.scope)
+	const rulings: readonly unknown[] =
+		isRecord(definition.qualification) && isArray<unknown>(definition.qualification.rulings)
+			? definition.qualification.rulings
+			: []
+	for (const ruling of rulings) {
+		if (isRecord(ruling) && isString(ruling.scope) && !ids.has(ruling.scope)) {
+			missing.add(ruling.scope)
+		}
 	}
-	for (const notice of definition.notices ?? []) {
-		if (notice.scope !== undefined && !ids.has(notice.scope)) missing.add(notice.scope)
+	const notices: readonly unknown[] = isArray<unknown>(definition.notices) ? definition.notices : []
+	for (const notice of notices) {
+		if (isRecord(notice) && isString(notice.scope) && !ids.has(notice.scope)) {
+			missing.add(notice.scope)
+		}
 	}
 	return [...missing]
 }
@@ -1344,7 +1419,14 @@ export function assertProgramDefinition(definition: ProgramDefinition): void {
 			definition.id,
 		)
 	}
-	const duplicateLines = findDuplicates(definition.rating?.lines ?? [])
+	const rawLines: readonly unknown[] =
+		isRecord(definition.rating) && isArray<unknown>(definition.rating.lines)
+			? definition.rating.lines
+			: []
+	const lines = rawLines.filter(
+		(line): line is { readonly id: string } => isRecord(line) && isString(line.id),
+	)
+	const duplicateLines = findDuplicates(lines)
 	if (duplicateLines.length > 0) {
 		throw new ProgramError(
 			'DUPLICATE',
@@ -1352,7 +1434,13 @@ export function assertProgramDefinition(definition: ProgramDefinition): void {
 			definition.id,
 		)
 	}
-	const duplicateNotices = findDuplicates(definition.notices ?? [])
+	const rawNotices: readonly unknown[] = isArray<unknown>(definition.notices)
+		? definition.notices
+		: []
+	const notices = rawNotices.filter(
+		(notice): notice is { readonly id: string } => isRecord(notice) && isString(notice.id),
+	)
+	const duplicateNotices = findDuplicates(notices)
 	if (duplicateNotices.length > 0) {
 		throw new ProgramError(
 			'DUPLICATE',
@@ -1615,10 +1703,14 @@ export function aggregateSums(
 	subjects: readonly Subject[],
 	fields: readonly FieldPath[],
 ): Readonly<Record<string, number>> {
-	const initial = buildEmptySums(fields)
-	return Iterator.from(subjects).reduce<Readonly<Record<string, number>>>(
-		(sums, subject) => sumFields(sums, subject, fields),
-		initial,
+	return Object.fromEntries(
+		fields.map((field): readonly [string, number] => [
+			formatField(field),
+			subjects.reduce((total, subject) => {
+				const value = resolveField(subject, field)
+				return isFiniteNumber(value) ? total + value : total
+			}, 0),
+		]),
 	)
 }
 
@@ -1647,18 +1739,22 @@ export function aggregateGroups(
 	partition?: FieldPath,
 ): readonly AggregateGroup[] {
 	if (partition === undefined) return []
-	const records = new Map<string, Subject[]>()
+	const buckets = new Map<string, Subject[]>()
 	for (const subject of subjects) {
 		const key = formatGroupKey(subject, partition)
-		const group = records.get(key)
-		if (group === undefined) records.set(key, [subject])
-		else group.push(subject)
+		const bucket = buckets.get(key)
+		if (bucket === undefined) buckets.set(key, [subject])
+		else bucket.push(subject)
 	}
-	return [...records.entries()].map(([key, entries]) => ({
-		key,
-		count: entries.length,
-		sums: aggregateSums(entries, fields),
-	}))
+	const groups: AggregateGroup[] = []
+	for (const [key, bucket] of buckets) {
+		groups.push({
+			key,
+			count: bucket.length,
+			sums: aggregateSums(bucket, fields),
+		})
+	}
+	return groups
 }
 
 /**

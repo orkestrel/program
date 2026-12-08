@@ -22,6 +22,7 @@ import {
 	OUTCOME_KEY,
 	aggregateGroups,
 	aggregateSums,
+	aggregateSummaryContract,
 	assertProgramDefinition,
 	assertProgramSubject,
 	buildAggregateDefinition,
@@ -42,6 +43,7 @@ import {
 	collectRatingRefusals,
 	collectValidation,
 	completeTallies,
+	createProgram,
 	deriveStatus,
 	eligibilityToDisposition,
 	faultToRefusal,
@@ -54,6 +56,7 @@ import {
 	isSettledResult,
 	matchesNumberField,
 	matchesUnreadCheck,
+	projectAggregateSummary,
 	projectDetermination,
 	scanProgramShape,
 	selectProgramLines,
@@ -158,6 +161,12 @@ describe('helpers', () => {
 		it('keeps lines with absent or eligible scopes', () => {
 			const lines = selectProgramLines([baseLine], {})
 			expect(lines).toHaveLength(1)
+		})
+
+		it('returns the authored array identity unchanged when zero lines are excluded', () => {
+			const authored = Object.freeze([baseLine])
+			expect(selectProgramLines(authored, { base: 'eligible' })).toBe(authored)
+			expect(selectProgramLines(authored, {})).toBe(authored)
 		})
 
 		it('leaves inputs unchanged', () => {
@@ -2125,5 +2134,25 @@ describe('scanProgramShape', () => {
 		expect(scanProgramShape(definition).errors).toEqual([
 			'Notice "typo" reads "nam", and the shape does not declare it',
 		])
+	})
+
+	it('projects AggregateSummary without leaking subjects or extra keys', () => {
+		const program = createProgram(
+			buildProgramDefinition(
+				'summary-proj',
+				'Summary proj',
+				passThroughQualification,
+				buildRatingDefinition('r', 'R', [baseLine]),
+			),
+		)
+		try {
+			const batch = program.execute([{ id: 's1', licensed: true }])
+			const projected = projectAggregateSummary(Object.assign({}, batch, { extraKey: 'ignored' }))
+			expect(aggregateSummaryContract.is(projected)).toBe(true)
+			expect(isRecord(projected) && Object.hasOwn(projected, 'subjects')).toBe(false)
+			expect(isRecord(projected) && Object.hasOwn(projected, 'extraKey')).toBe(false)
+		} finally {
+			program.destroy()
+		}
 	})
 })

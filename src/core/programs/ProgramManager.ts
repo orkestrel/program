@@ -1,4 +1,5 @@
-import type { EmitterInterface } from '@orkestrel/emitter'
+import type { OptionFieldsFor } from '@orkestrel/contract'
+import type { EmitterErrorHandler, EmitterHooks, EmitterInterface } from '@orkestrel/emitter'
 import type { QualifierInterface } from '@orkestrel/qualifier'
 import type { RaterInterface } from '@orkestrel/rater'
 import type { ReasonInterface } from '@orkestrel/reason'
@@ -10,10 +11,28 @@ import type {
 	ProgramManagerOptions,
 } from '../types.js'
 import { Emitter } from '@orkestrel/emitter'
-import { isArray, isString } from '@orkestrel/contract'
+import {
+	defaultOption,
+	isArray,
+	isBoolean,
+	isFunction,
+	isObject,
+	isRecord,
+	isString,
+	optionalOption,
+	pickDefined,
+	resolveOptions,
+} from '@orkestrel/contract'
 import { createQualifier } from '@orkestrel/qualifier'
 import { createRater } from '@orkestrel/rater'
-import { createLogicalReasoner, createQuantitativeReasoner, createReason } from '@orkestrel/reason'
+import {
+	createDeductiveReasoner,
+	createLogicalReasoner,
+	createQuantitativeReasoner,
+	createReason,
+	createSymbolicReasoner,
+	DEFAULT_TRACE,
+} from '@orkestrel/reason'
 import { DEFAULT_PROGRAM_VALIDATE } from '../constants.js'
 import { ProgramError } from '../errors.js'
 import { createProgram } from '../factories.js'
@@ -45,35 +64,90 @@ export class ProgramManager implements ProgramManagerInterface {
 	readonly #raterOwned: boolean
 	readonly #engineOwned: boolean
 	readonly #validate: boolean
+	readonly #trace: boolean
 	#destroyed = false
 
 	/**
 	 * Creates one manager and compiles every seed definition in order.
 	 *
-	 * @param options - Optional injected qualifier, rater, engine, seed programs, validation, and emitter hooks
+	 * @param options - Optional injected qualifier, rater, engine, seed programs, validation, trace, and emitter hooks
 	 * @throws {@link ProgramError} Thrown when a seed definition fails to compile,
 	 * after the manager destroys whatever it had already compiled.
 	 */
 	constructor(options?: ProgramManagerOptions) {
-		this.#emitter = new Emitter({
-			...(options?.on === undefined ? {} : { on: options.on }),
-			...(options?.error === undefined ? {} : { error: options.error }),
-		})
-		this.#engineOwned = options?.engine === undefined
-		this.#qualifierOwned = options?.qualifier === undefined
-		this.#raterOwned = options?.rater === undefined
+		const resolved = resolveOptions(
+			options,
+			{
+				on: optionalOption((value): value is EmitterHooks<ProgramManagerEventMap> => {
+					if (!isRecord(value)) return false
+					for (const key of Object.keys(value)) {
+						const hook = Reflect.get(value, key)
+						if (hook !== undefined && !isFunction(hook)) return false
+					}
+					return true
+				}),
+				error: optionalOption((value): value is EmitterErrorHandler => isFunction(value)),
+				qualifier: optionalOption(
+					(value): value is QualifierInterface =>
+						(isObject(value) || isFunction(value)) &&
+						!isArray(value) &&
+						isFunction(Reflect.get(value, 'qualify')) &&
+						isFunction(Reflect.get(value, 'validate')),
+				),
+				rater: optionalOption(
+					(value): value is RaterInterface =>
+						(isObject(value) || isFunction(value)) &&
+						!isArray(value) &&
+						isFunction(Reflect.get(value, 'rate')),
+				),
+				engine: optionalOption(
+					(value): value is ReasonInterface =>
+						(isObject(value) || isFunction(value)) &&
+						!isArray(value) &&
+						isFunction(Reflect.get(value, 'reason')) &&
+						isFunction(Reflect.get(value, 'validate')),
+				),
+				programs: optionalOption((value): value is readonly ProgramDefinition[] => isArray(value)),
+				validate: defaultOption(isBoolean, DEFAULT_PROGRAM_VALIDATE),
+				trace: defaultOption(isBoolean, DEFAULT_TRACE),
+			} satisfies OptionFieldsFor<ProgramManagerOptions>,
+			{ door: 'ProgramManager' },
+		)
+		this.#emitter = new Emitter(pickDefined({ on: resolved.on, error: resolved.error }))
+		this.#validate = resolved.validate
+		this.#trace = resolved.trace
+		this.#engineOwned = resolved.engine === undefined
+		this.#qualifierOwned = resolved.qualifier === undefined
+		this.#raterOwned = resolved.rater === undefined
 		this.#engine =
-			options?.engine ??
+			resolved.engine ??
 			createReason({
-				reasoners: [createQuantitativeReasoner(), createLogicalReasoner()],
+				reasoners: [
+					createQuantitativeReasoner({ trace: resolved.trace }),
+					createLogicalReasoner({ trace: resolved.trace }),
+					createSymbolicReasoner({ trace: resolved.trace }),
+					createDeductiveReasoner({ trace: resolved.trace }),
+				],
 				bail: false,
+				validate: resolved.validate,
 			})
-		this.#qualifier = options?.qualifier ?? createQualifier({ engine: this.#engine })
-		this.#rater = options?.rater ?? createRater({ engine: this.#engine })
-		this.#validate = options?.validate ?? DEFAULT_PROGRAM_VALIDATE
+		this.#qualifier =
+			resolved.qualifier ??
+			(this.#engineOwned && this.#validate
+				? createQualifier({ validate: true, trace: resolved.trace })
+				: createQualifier({
+						engine: this.#engine,
+						validate: resolved.validate,
+						trace: resolved.trace,
+					}))
+		this.#rater =
+			resolved.rater ??
+			(this.#engineOwned && this.#validate
+				? createRater({ trace: resolved.trace })
+				: createRater({ engine: this.#engine, trace: resolved.trace }))
 
 		try {
-			for (const definition of options?.programs ?? []) this.add(definition)
+			for (const definition of resolved.programs ?? []) this.add(definition)
 		} catch (error) {
 			this.destroy()
 			throw error
@@ -193,7 +267,7 @@ export class ProgramManager implements ProgramManagerInterface {
 	 *
 	 * @remarks
 	 * The compiled program borrows the manager's shared qualifier, rater, and reason
-	 * engine, and inherits the manager's `validate` option. After appending the
+	 * engine, and inherits the manager's `validate` and `trace` options. After appending the
 	 * program, the `add` event fires with its id.
 	 *
 	 * @param definition - The authored program definition to compile
@@ -219,6 +293,12 @@ export class ProgramManager implements ProgramManagerInterface {
 	 */
 	add(definition: ProgramDefinition): ProgramInterface {
 		this.#alive()
+		if (!isRecord(definition)) {
+			throw new ProgramError('DEFINITION', 'Program definition must be a record')
+		}
+		if (!isString(definition.id)) {
+			throw new ProgramError('DEFINITION', 'Program definition id must be a string')
+		}
 		if (this.has(definition.id)) {
 			throw new ProgramError(
 				'DUPLICATE',
@@ -231,6 +311,7 @@ export class ProgramManager implements ProgramManagerInterface {
 			rater: this.#rater,
 			engine: this.#engine,
 			validate: this.#validate,
+			trace: this.#trace,
 		})
 		this.#programs.push(program)
 		this.#emitter.emit('add', program.id)

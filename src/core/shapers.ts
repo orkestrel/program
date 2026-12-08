@@ -116,6 +116,25 @@ export const tallyShape: ContractShape = objectShape({
 	sums: programSumsShape,
 })
 
+/** Describes an `AggregateSummary` in its JSON projection. */
+export const aggregateSummaryShape: ContractShape = objectShape({
+	id: stringShape(),
+	name: stringShape(),
+	determinations: arrayShape(determinationShape),
+	groups: arrayShape(
+		objectShape({ key: stringShape(), count: numberShape(), sums: programSumsShape }),
+	),
+	tallies: objectShape(Object.fromEntries(STATUSES.map((status) => [status, tallyShape]))),
+	count: numberShape(),
+	sums: programSumsShape,
+	success: booleanShape(),
+	trace: arrayShape(stringShape()),
+	refusals: arrayShape(reasonRefusalShape),
+	faults: arrayShape(auditFaultShape()),
+	repairs: arrayShape(auditFaultShape()),
+	defaulted: arrayShape(fieldPathShape),
+})
+
 /** Describes an `AggregateResult` in its JSON projection. */
 export const aggregateResultShape: ContractShape = objectShape({
 	id: stringShape(),

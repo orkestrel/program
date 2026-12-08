@@ -9,6 +9,7 @@ import {
 	isAggregateDefinition,
 	isAggregateGroup,
 	isAggregateResult,
+	isAggregateSummary,
 	isDetermination,
 	isDisposition,
 	isNotice,
@@ -503,6 +504,47 @@ describe('validators', () => {
 		it('refuses every hostile value without throwing', () => {
 			for (const [index, value] of createHostileValues().entries()) {
 				const outcome = attempt(() => isAggregateResult(value))
+				expect(() => {
+					if (!outcome.success) throw outcome.error
+				}, `hostile value ${index}`).not.toThrow()
+				const accepted = outcome.success ? outcome.value : undefined
+				expect(accepted, `hostile value ${index}`).toBe(false)
+			}
+		})
+	})
+
+	describe('isAggregateSummary', () => {
+		it('accepts both stream summaries and AggregateResult instances, plus open extras', () => {
+			const program = createProgram(batchAggregateProgramDefinition)
+			try {
+				const batch = program.execute([
+					{ id: 'east', licensed: true, amount: 10, location: 'east' },
+				])
+				expect(isAggregateSummary(batch)).toBe(true)
+				const stream = program.stream([
+					{ id: 'east', licensed: true, amount: 10, location: 'east' },
+				])
+				stream.next()
+				const summary = stream.next()
+				if (!summary.done) throw new Error('Expected stream summary')
+				expect(isAggregateSummary(summary.value)).toBe(true)
+				expect(isAggregateSummary({ ...summary.value, extra: true })).toBe(true)
+				expect(isAggregateSummary(createResultClass(summary.value))).toBe(true)
+				expect(isAggregateResult(summary.value)).toBe(false)
+				expect(isProgramResult(summary.value)).toBe(false)
+				expect(isAggregateSummary({ ...summary.value, id: 1 })).toBe(false)
+				expect(isAggregateSummary({ ...summary.value, tallies: {} })).toBe(false)
+				expect(isAggregateSummary({ ...summary.value, count: '1' })).toBe(false)
+				expect(isAggregateSummary({ ...summary.value, trace: [1] })).toBe(false)
+				expect(isAggregateSummary([])).toBe(false)
+			} finally {
+				program.destroy()
+			}
+		})
+
+		it('refuses every hostile value without throwing', () => {
+			for (const [index, value] of createHostileValues().entries()) {
+				const outcome = attempt(() => isAggregateSummary(value))
 				expect(() => {
 					if (!outcome.success) throw outcome.error
 				}, `hostile value ${index}`).not.toThrow()

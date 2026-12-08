@@ -1135,6 +1135,7 @@ describe('buildProgramContractCases', () => {
 		expect(table.definitions.map((entry) => entry.name)).toEqual(['program definition', 'notice'])
 		expect(table.results.map((entry) => entry.name)).toEqual([
 			'program result',
+			'aggregate summary',
 			'aggregate result',
 			'determination',
 			'sums',

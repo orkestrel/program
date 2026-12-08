@@ -1,21 +1,26 @@
 import type { ContractShape } from '@orkestrel/contract'
 import { describe, expect, it } from 'vitest'
 import {
+	AGGREGATE_KEY,
 	aggregateResultContract,
+	aggregateSummaryContract,
 	buildAggregateDefinition,
 	buildNotice,
 	buildProgramDefinition,
 	createProgram,
 	createProgramDefinitionContract,
 	isAggregateResult,
+	isAggregateSummary,
 	isProgramDefinition,
 	isProgramError,
 	isProgramResult,
 	programResultContract,
 	projectAggregateResult,
+	projectAggregateSummary,
 	projectProgramResult,
 	STATUSES,
 } from '@src/core'
+import type { ProgramInterface } from '@src/core'
 import {
 	booleanShape,
 	isRecord,
@@ -33,21 +38,29 @@ import {
 	buildRefusedResult,
 	createAtom,
 	createCheck,
+	createConstant,
+	createDeduction,
+	createDeductiveDefinition,
+	createEquation,
+	createFact,
 	createFieldFactor,
 	createLogicalDefinition,
 	createLogicalReasoner,
+	createOperation,
 	createQuantitativeReasoner,
 	createReason,
 	createFactorGroup,
 	createQuantitativeDefinition,
 	createRule,
 	createStaticFactor,
+	createSymbolicDefinition,
+	createVariable,
 	isReasonValidationResult,
 	PROJECTION_NODE_LIMIT,
 } from '@orkestrel/reason'
 import type { QualificationResult } from '@orkestrel/qualifier'
 import type { LineResult, RatingResult } from '@orkestrel/rater'
-import type { LogicalResult, ReasonRefusal, Subject } from '@orkestrel/reason'
+import type { LogicalResult, ReasonInterface, ReasonRefusal, Subject } from '@orkestrel/reason'
 import { captureError, createRecorder } from '@orkestrel/test'
 import {
 	ProgramEventCursor,
@@ -69,11 +82,13 @@ import {
 	buildQualificationResult,
 	buildRatingResult,
 	createCountedAnswer,
+	createCountedOptions,
 	createShiftingAnswer,
 	requireVerdict,
 	buildHostileSubject,
 	buildLargeBatch,
 	cleanAuthority,
+	drainStream,
 	conditionalAuthority,
 	conditionalProgramDefinition,
 	conditionalSubject,
@@ -110,6 +125,7 @@ import {
 	standardProgramDefinition,
 	unratedAuthority,
 	unreadLogicalResult,
+	yieldSubjects,
 } from '../../../setup.js'
 import { standardQualification, standardRating } from '../../../setup.js'
 
@@ -2549,5 +2565,378 @@ describe('Program — published contracts', () => {
 			expect(contract.is({ ...standardProgramDefinition, shape })).toBe(false)
 			expect(isProgramDefinition({ ...standardProgramDefinition, shape })).toBe(false)
 		}
+	})
+})
+
+describe('Program — Wave 3 trace, options, 4-reasoner support, and stream', () => {
+	it('suppresses traces on owned and borrowed parts when trace is false, after C1 validation', () => {
+		const owned = createProgram(
+			buildProgramDefinition('traced-off', 'Traced off', standardQualification, standardRating, {
+				authority: cleanAuthority,
+			}),
+			{ trace: false },
+		)
+		try {
+			const single = owned.execute(eligibleSubject)
+			expect(single.trace).toEqual([])
+			expect(single.qualification.trace).toEqual([])
+			expect(single.rating?.lines.every((line) => line.worksheet.trace.length === 0)).toBe(true)
+			const batch = owned.execute([eligibleSubject])
+			expect(batch.trace).toEqual([])
+		} finally {
+			owned.destroy()
+		}
+
+		// Borrowed components with non-empty traces must be stripped BEFORE emitting events.
+		const qualEvents: QualificationResult[] = []
+		const rateEvents: RatingResult[] = []
+		const qualifier = createFixedQualifier(
+			buildQualificationAnswer(passThroughQualification, {
+				trace: ['foreign-qual'],
+				derivations: [
+					{
+						id: 'pass-through',
+						value: 10,
+						success: true,
+						trace: ['foreign-deriv'],
+						refusals: [],
+						faults: [],
+					},
+				],
+			}),
+		)
+		const lineWithTrace = buildLineAnswer(baseLine, { trace: ['foreign-ws'] })
+		const rater = createFixedRater(buildRatingResult({ lines: [lineWithTrace], total: 1 }))
+		const engine = createFixedEngine(
+			buildLogicalAnswer(cleanAuthority, { trace: ['foreign-auth'] }),
+		)
+		const borrowed = createProgram(
+			buildProgramDefinition(
+				'borrowed-off',
+				'Borrowed off',
+				passThroughQualification,
+				standardRating,
+				{
+					authority: cleanAuthority,
+				},
+			),
+			{
+				qualifier,
+				rater,
+				engine,
+				validate: false,
+				trace: false,
+				on: {
+					qualify: (result) => qualEvents.push(result),
+					rate: (result) => rateEvents.push(result),
+				},
+			},
+		)
+		try {
+			const out = borrowed.execute(eligibleSubject)
+			expect(out.trace).toEqual([])
+			expect(out.qualification.trace).toEqual([])
+			expect(out.qualification.derivations[0]?.trace).toEqual([])
+			expect(out.rating?.lines[0]?.worksheet.trace).toEqual([])
+			expect(qualEvents).toHaveLength(1)
+			expect(rateEvents).toHaveLength(1)
+			expect(qualEvents[0]?.trace).toEqual([])
+			expect(qualEvents[0]?.derivations[0]?.trace).toEqual([])
+			expect(rateEvents[0]?.lines[0]?.worksheet.trace).toEqual([])
+		} finally {
+			borrowed.destroy()
+			qualifier.destroy()
+			rater.destroy()
+			engine.destroy()
+		}
+
+		// C1 pre-validation: malformed borrowed trace STILL throws MISMATCH even when trace: false.
+		const malformedEngine: ReasonInterface = Reflect.apply(createFixedEngine, undefined, [
+			{ ...buildLogicalAnswer(cleanAuthority), trace: [123] },
+		])
+		const badProgram = createProgram(
+			buildProgramDefinition('bad-trace', 'Bad trace', passThroughQualification, standardRating, {
+				authority: cleanAuthority,
+			}),
+			{ engine: malformedEngine, validate: false, trace: false },
+		)
+		try {
+			expect(captureError(() => badProgram.execute(eligibleSubject))).toMatchObject({
+				code: 'MISMATCH',
+			})
+		} finally {
+			badProgram.destroy()
+			malformedEngine.destroy()
+		}
+	})
+
+	it('validates ProgramOptions via resolveOptions and reads getter-backed keys once', () => {
+		expect(
+			captureError(() =>
+				Reflect.apply(createProgram, undefined, [standardProgramDefinition, { trace: 'no' }]),
+			),
+		).toBeDefined()
+		expect(
+			captureError(() =>
+				Reflect.apply(createProgram, undefined, [standardProgramDefinition, { unknownOpt: true }]),
+			),
+		).toBeDefined()
+
+		const counts = { qualifier: 0, rater: 0, engine: 0, validate: 0, trace: 0, on: 0, error: 0 }
+		const getterBag = createCountedOptions(
+			{
+				qualifier: undefined,
+				rater: undefined,
+				engine: undefined,
+				validate: true,
+				trace: false,
+				on: undefined,
+				error: undefined,
+			},
+			counts,
+		)
+		const program: ProgramInterface = Reflect.apply(createProgram, undefined, [
+			standardProgramDefinition,
+			getterBag,
+		])
+		try {
+			expect(counts).toEqual({
+				qualifier: 1,
+				rater: 1,
+				engine: 1,
+				validate: 1,
+				trace: 1,
+				on: 1,
+				error: 1,
+			})
+			expect(program.execute(eligibleSubject).trace).toEqual([])
+		} finally {
+			program.destroy()
+		}
+	})
+
+	it('compiles and runs symbolic and deductive qualification passes with default 4-reasoner engine', () => {
+		const symbolicPass = createSymbolicDefinition('sym', 'Rate solve', [
+			createEquation(
+				'eq1',
+				createOperation('add', createVariable('x'), createConstant(10)),
+				createConstant(25),
+				'x',
+			),
+		])
+		const deductivePass = createDeductiveDefinition(
+			'ded',
+			'Chain',
+			[createFact('f1', 'human', ['socrates'])],
+			[
+				createDeduction(
+					'd1',
+					[createFact('p', 'human', ['?p'])],
+					createFact('c', 'mortal', ['?p']),
+				),
+			],
+		)
+		const program = createProgram(
+			buildProgramDefinition(
+				'four-mode',
+				'Four mode',
+				createQualificationDefinition('q4', 'Q4', [symbolicPass, deductivePass]),
+				standardRating,
+			),
+		)
+		try {
+			const res = program.execute(eligibleSubject)
+			expect(res.success).toBe(true)
+			expect(res.status).toBe('eligible')
+			expect(res.rating?.total).toBe(100)
+		} finally {
+			program.destroy()
+		}
+	})
+
+	it('streams Mode 1 lazy iterables without aggregate and rejects synchronous invalid inputs', () => {
+		const program = createProgram(standardProgramDefinition)
+		try {
+			for (const bad of ['abc', 42, null, {}]) {
+				expect(captureError(() => Reflect.apply(program.stream, program, [bad]))).toMatchObject({
+					code: 'MISMATCH',
+				})
+			}
+
+			// Mode 1 is lazy: reserved key on 3rd item throws only when 3rd item is pulled.
+			const events: string[] = []
+			program.emitter.on('aggregate', () => events.push('aggregate'))
+			program.emitter.on('execute', (res) => events.push(`exec:${res.status}`))
+			const gen = program.stream(
+				yieldSubjects([
+					{ id: 's1', licensed: true },
+					{ id: 's2', licensed: false },
+					{ id: 's3', [AGGREGATE_KEY]: true },
+				]),
+			)
+			const first = gen.next()
+			if (first.done) throw new Error('Expected first stream item')
+			const second = gen.next()
+			if (second.done) throw new Error('Expected second stream item')
+			expect([first.value.status, second.value.status]).toEqual(['eligible', 'ineligible'])
+			expect(captureError(() => gen.next())).toMatchObject({ code: 'RESERVED' })
+			expect(events).toEqual(['exec:eligible', 'exec:ineligible'])
+
+			// Complete Mode 1 stream returns AggregateSummary with batch-only trace [].
+			const clean = program.stream([eligibleSubject, ineligibleSubject])
+			const r1 = clean.next()
+			const r2 = clean.next()
+			const summaryStep = clean.next()
+			if (r1.done || r2.done || !summaryStep.done) throw new Error('Expected stream summary')
+			expect(summaryStep.value.count).toBe(2)
+			expect(summaryStep.value.success).toBe(true)
+			expect(summaryStep.value.trace).toEqual([])
+			expect(isAggregateSummary(summaryStep.value)).toBe(true)
+			expect(isAggregateResult(summaryStep.value)).toBe(false)
+			expect(aggregateSummaryContract.is(projectAggregateSummary(summaryStep.value))).toBe(true)
+		} finally {
+			program.destroy()
+		}
+
+		// Sync and mid-stream DESTROYED checks.
+		const destroyedProgram = createProgram(standardProgramDefinition)
+		const mid = destroyedProgram.stream([eligibleSubject, ineligibleSubject])
+		expect(mid.next().done).toBe(false)
+		destroyedProgram.destroy()
+		const midError = captureError(() => mid.next())
+		expect(isProgramError(midError)).toBe(true)
+		expect(midError).toMatchObject({ code: 'DESTROYED' })
+		const syncError = captureError(() => destroyedProgram.stream([eligibleSubject]))
+		expect(isProgramError(syncError)).toBe(true)
+		expect(syncError).toMatchObject({ code: 'DESTROYED' })
+
+		const mode2Destroyed = createProgram(batchAggregateProgramDefinition)
+		const mode2Stream = mode2Destroyed.stream(batchSubjects)
+		expect(mode2Stream.next().done).toBe(false)
+		mode2Destroyed.destroy()
+		const mode2Error = captureError(() => mode2Stream.next())
+		expect(isProgramError(mode2Error)).toBe(true)
+		expect(mode2Error).toMatchObject({ code: 'DESTROYED' })
+	})
+
+	it('streams Mode 2 single-use generators with aggregate, partition, and gates matching execute', () => {
+		const program = createProgram(buildAggregateGateProgram(15))
+		try {
+			const events: string[] = []
+			program.emitter.on('aggregate', () => events.push('aggregate'))
+			program.emitter.on('determine', (d) => events.push(`det:${d.id}`))
+
+			const { results: streamed, summary } = drainStream(
+				program.stream(
+					yieldSubjects([
+						{ id: 's1', licensed: true, amount: 10, location: 'east' },
+						{ id: 's2', licensed: true, amount: 20, location: 'east' },
+					]),
+				),
+			)
+			expect(events.filter((e) => e === 'aggregate')).toHaveLength(0)
+
+			const exec = program.execute([
+				{ id: 's1', licensed: true, amount: 10, location: 'east' },
+				{ id: 's2', licensed: true, amount: 20, location: 'east' },
+			])
+			expect(summary.count).toBe(exec.count)
+			expect(summary.sums).toEqual(exec.sums)
+			expect(summary.groups).toEqual(exec.groups)
+			expect(summary.tallies).toEqual(exec.tallies)
+			expect(summary.determinations).toEqual(exec.determinations)
+			expect(summary.success).toBe(exec.success)
+			expect(summary.refusals).toEqual(exec.refusals)
+			// AggregateSummary.trace in stream() carries batch gate trace ONLY, never per-subject trace.
+			expect(summary.trace.length).toBeGreaterThan(0)
+			expect(summary.trace.length).toBeLessThan(exec.trace.length)
+			expect(streamed.map((r) => r.status)).toEqual(exec.subjects.map((r) => r.status))
+			expect(events.filter((e) => e === 'aggregate')).toHaveLength(1)
+			expect(aggregateSummaryContract.is(projectAggregateSummary(summary))).toBe(true)
+
+			// Mode 2 rejects RESERVED on final element before Pass 2 work / getters run.
+			const touched = { firstGetter: 0 }
+			const badStream = program.stream([
+				{
+					id: 's1',
+					get licensed() {
+						touched.firstGetter += 1
+						return true
+					},
+				},
+				{ id: 'bad', [AGGREGATE_KEY]: 1 },
+			])
+			expect(captureError(() => badStream.next())).toMatchObject({ code: 'RESERVED' })
+			expect(touched.firstGetter).toBe(0)
+		} finally {
+			program.destroy()
+		}
+	})
+
+	it('returns AggregateResult cleanly when on.execute destroys the program during synchronous execute', () => {
+		const simple = createProgram(standardProgramDefinition, {
+			on: {
+				execute: () => {
+					simple.destroy()
+				},
+			},
+		})
+		const simpleBatch = simple.execute([eligibleSubject])
+		expect(simpleBatch.count).toBe(1)
+		expect(simpleBatch.subjects[0]?.status).toBe('eligible')
+
+		const finalCalls = createRecorder<readonly [unknown]>()
+		const aggregated = createProgram(batchAggregateProgramDefinition, {
+			on: {
+				execute: (result) => {
+					finalCalls.handler(result)
+					if (finalCalls.count === batchSubjects.length) aggregated.destroy()
+				},
+			},
+		})
+		const aggBatch = aggregated.execute(batchSubjects)
+		expect(aggBatch.count).toBe(batchSubjects.length)
+		expect(aggBatch.sums.amount).toBe(60)
+	})
+
+	it('rejects boxed primitive strings, throwing iterator getters, and emits destroy on pre-seal failures', () => {
+		const program = createProgram(standardProgramDefinition)
+		try {
+			expect(
+				captureError(() => Reflect.apply(program.stream, program, [new String('abc')])),
+			).toMatchObject({ code: 'MISMATCH' })
+			expect(
+				captureError(() =>
+					Reflect.apply(program.stream, program, [
+						{
+							get [Symbol.iterator](): never {
+								throw new Error('iterator boom')
+							},
+						},
+					]),
+				),
+			).toMatchObject({ code: 'MISMATCH' })
+		} finally {
+			program.destroy()
+		}
+
+		const badDestroy = createRecorder<readonly []>()
+		expect(
+			captureError(() =>
+				Reflect.apply(createProgram, undefined, [
+					{ id: 'bad', name: 'Bad' },
+					{ on: { destroy: badDestroy.handler } },
+				]),
+			),
+		).toMatchObject({ code: 'DEFINITION' })
+		expect(badDestroy.count).toBe(1)
+
+		const nullDestroy = createRecorder<readonly []>()
+		expect(
+			captureError(() =>
+				Reflect.apply(createProgram, undefined, [null, { on: { destroy: nullDestroy.handler } }]),
+			),
+		).toMatchObject({ code: 'DEFINITION' })
+		expect(nullDestroy.count).toBe(1)
 	})
 })

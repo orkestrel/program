@@ -1,8 +1,9 @@
 import type { Guard } from '@orkestrel/contract'
 import type {
-	AggregateGroup,
 	AggregateDefinition,
+	AggregateGroup,
 	AggregateResult,
+	AggregateSummary,
 	Determination,
 	Disposition,
 	Notice,
@@ -105,11 +106,10 @@ export const isProgramEffect: Guard<ProgramEffect> = literalOf('notice', 'limit'
  * isNotice({ id: 'minimum', message: 'Minimum applies' }) // true
  * ```
  */
-export function isNotice(value: unknown): value is Notice {
-	return recordOf({ id: isNonEmptyString, message: isNonEmptyString, scope: isString }, ['scope'])(
-		value,
-	)
-}
+export const isNotice: Guard<Notice> = recordOf(
+	{ id: isNonEmptyString, message: isNonEmptyString, scope: isString },
+	['scope'],
+)
 
 /**
  * Determines whether a value is an exact {@link AggregateDefinition} record.
@@ -127,16 +127,14 @@ export function isNotice(value: unknown): value is Notice {
  * isAggregateDefinition({ fields: ['amount'] }) // true
  * ```
  */
-export function isAggregateDefinition(value: unknown): value is AggregateDefinition {
-	return recordOf(
-		{
-			fields: whereOf(arrayOf(isFieldPath), isNonEmptyArray),
-			partition: isFieldPath,
-			gates: isLogicalDefinition,
-		},
-		['partition', 'gates'],
-	)(value)
-}
+export const isAggregateDefinition: Guard<AggregateDefinition> = recordOf(
+	{
+		fields: whereOf(arrayOf(isFieldPath), isNonEmptyArray),
+		partition: isFieldPath,
+		gates: isLogicalDefinition,
+	},
+	['partition', 'gates'],
+)
 
 /**
  * Determines whether a value is an exact {@link ProgramDefinition} record.
@@ -155,23 +153,21 @@ export function isAggregateDefinition(value: unknown): value is AggregateDefinit
  * isProgramDefinition({ id: 'p', name: 'P', qualification }) // true
  * ```
  */
-export function isProgramDefinition(value: unknown): value is ProgramDefinition {
-	return recordOf(
-		{
-			id: isNonEmptyString,
-			name: isNonEmptyString,
-			description: isString,
-			qualification: isQualificationDefinition,
-			rating: isRatingDefinition,
-			notices: arrayOf(isNotice),
-			authority: isLogicalDefinition,
-			aggregate: isAggregateDefinition,
-			metadata: isJSONValue,
-			shape: isContractShape,
-		},
-		['description', 'rating', 'notices', 'authority', 'aggregate', 'metadata', 'shape'],
-	)(value)
-}
+export const isProgramDefinition: Guard<ProgramDefinition> = recordOf(
+	{
+		id: isNonEmptyString,
+		name: isNonEmptyString,
+		description: isString,
+		qualification: isQualificationDefinition,
+		rating: isRatingDefinition,
+		notices: arrayOf(isNotice),
+		authority: isLogicalDefinition,
+		aggregate: isAggregateDefinition,
+		metadata: isJSONValue,
+		shape: isContractShape,
+	},
+	['description', 'rating', 'notices', 'authority', 'aggregate', 'metadata', 'shape'],
+)
 
 /**
  * Determines whether a value is an open program sums record.
@@ -192,11 +188,11 @@ export function isProgramDefinition(value: unknown): value is ProgramDefinition 
  * isProgramSums({ premium: 100 }) // true
  * ```
  */
-export function isProgramSums(value: unknown): value is Readonly<Record<string, number>> {
-	return whereOf(objectOf({}), (record) =>
+export const isProgramSums: Guard<Readonly<Record<string, number>>> = whereOf(
+	objectOf({}),
+	(record): record is Readonly<Record<string, number>> =>
 		Object.getOwnPropertyNames(record).every((key) => isNumber(Reflect.get(record, key))),
-	)(value)
-}
+)
 
 /**
  * Determines whether a value is an open result-side {@link Determination}.
@@ -285,11 +281,11 @@ export const isTally: Guard<Tally> = objectOf({ count: isNumber, sums: isProgram
  * isTallies(buildEmptyTallies([])) // true
  * ```
  */
-export function isTallies(value: unknown): value is Readonly<Record<Status, Tally>> {
-	return whereOf(objectOf({}), (record) =>
+export const isTallies: Guard<Readonly<Record<Status, Tally>>> = whereOf(
+	objectOf({}),
+	(record): record is Readonly<Record<Status, Tally>> =>
 		STATUSES.every((status) => isTally(Reflect.get(record, status))),
-	)(value)
-}
+)
 
 /**
  * Determines whether a value is an open {@link ProgramResult}.
@@ -329,6 +325,41 @@ export const isProgramResult: Guard<ProgramResult> = objectOf(
 	},
 	['disposition', 'rating'],
 )
+
+/**
+ * Determines whether a value is an open {@link AggregateSummary}.
+ *
+ * @remarks
+ * This guard is result-postured for values returned through a borrowed
+ * {@link ProgramInterface}. It admits unknown members and class instances while
+ * checking every determination, group, total tally record, and sums record.
+ * Arrays are refused.
+ *
+ * @param value - The candidate value
+ * @returns True if every published aggregate-summary member conforms; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { isAggregateSummary } from '@orkestrel/program'
+ *
+ * isAggregateSummary(program.execute([subject])) // true
+ * ```
+ */
+export const isAggregateSummary: Guard<AggregateSummary> = objectOf({
+	id: isString,
+	name: isString,
+	determinations: arrayOf(isDetermination),
+	groups: arrayOf(isAggregateGroup),
+	tallies: isTallies,
+	count: isNumber,
+	sums: isProgramSums,
+	success: isBoolean,
+	trace: arrayOf(isString),
+	refusals: arrayOf(isReasonRefusal),
+	faults: arrayOf(isAuditFault),
+	repairs: arrayOf(isAuditFault),
+	defaulted: arrayOf(isFieldPath),
+})
 
 /**
  * Determines whether a value is an open {@link AggregateResult}.

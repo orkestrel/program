@@ -7,6 +7,7 @@ import { captureError, createRecorder } from '@orkestrel/test'
 import {
 	buildStandardProgramDefinition,
 	eligibleSubject,
+	passThroughQualification,
 	standardProgramDefinition,
 	standardQualification,
 	standardRating,
@@ -318,6 +319,57 @@ describe('ProgramManager', () => {
 				expect.objectContaining({ code: 'DESTROYED' }),
 			)
 			expect(() => manager.emitter).not.toThrow()
+		})
+	})
+
+	describe('options, resolveOptions, and trace forwarding', () => {
+		it('forwards trace: false to owned components and added programs', () => {
+			const manager = createProgramManager({
+				programs: [buildStandardProgramDefinition('seeded')],
+				trace: false,
+			})
+			try {
+				const added = manager.add(
+					buildProgramDefinition('untraced', 'Untraced', passThroughQualification, standardRating),
+				)
+				const single = added.execute(eligibleSubject)
+				expect(single.trace).toEqual([])
+				expect(single.qualification.trace).toEqual([])
+				expect(single.rating?.lines.every((line) => line.worksheet.trace.length === 0)).toBe(true)
+			} finally {
+				manager.destroy()
+			}
+		})
+
+		it('rejects malformed options via resolveOptions while allowing validate: false extra program keys', () => {
+			expect(
+				captureError(() => Reflect.apply(createProgramManager, undefined, [{ trace: 'no' }])),
+			).toBeDefined()
+			expect(
+				captureError(() => Reflect.apply(createProgramManager, undefined, [{ programs: 'bad' }])),
+			).toBeDefined()
+		})
+
+		it('throws DEFINITION and fires destroy for non-record or missing-qualification seed items', () => {
+			const nullDestroyed = createRecorder<readonly []>()
+			expect(
+				captureError(() =>
+					Reflect.apply(createProgramManager, undefined, [
+						{ programs: [null], on: { destroy: nullDestroyed.handler } },
+					]),
+				),
+			).toMatchObject({ code: 'DEFINITION' })
+			expect(nullDestroyed.count).toBe(1)
+
+			const badDestroyed = createRecorder<readonly []>()
+			expect(
+				captureError(() =>
+					Reflect.apply(createProgramManager, undefined, [
+						{ programs: [{ id: 'bad', name: 'Bad' }], on: { destroy: badDestroyed.handler } },
+					]),
+				),
+			).toMatchObject({ code: 'DEFINITION' })
+			expect(badDestroyed.count).toBe(1)
 		})
 	})
 })

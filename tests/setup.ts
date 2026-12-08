@@ -31,6 +31,7 @@ import type {
 } from '@orkestrel/reason'
 import type {
 	AggregateResult,
+	AggregateSummary,
 	Determination,
 	ProgramDefinition,
 	ProgramEventMap,
@@ -54,11 +55,13 @@ import {
 import {
 	AGGREGATE_KEY,
 	aggregateResultContract,
+	aggregateSummaryContract,
 	createProgram,
 	createProgramDefinitionContract,
 	determinationShape,
 	DISPOSITIONS,
 	isAggregateResult,
+	isAggregateSummary,
 	isDetermination,
 	isNotice,
 	isProgramDefinition,
@@ -72,6 +75,7 @@ import {
 	programResultContract,
 	programSumsShape,
 	projectAggregateResult,
+	projectAggregateSummary,
 	projectDetermination,
 	projectProgramResult,
 	STATUSES,
@@ -837,6 +841,21 @@ export function createCountedAnswer<T extends object>(
 	})
 }
 
+/** Wraps an option bag in a Proxy that counts single-read accesses per own string key. */
+export function createCountedOptions(
+	target: Record<string, unknown>,
+	counts: Record<string, number>,
+): Record<string, unknown> {
+	return new Proxy(target, {
+		get(obj, key) {
+			if (typeof key === 'string' && Object.hasOwn(counts, key)) {
+				counts[key] = (counts[key] ?? 0) + 1
+			}
+			return Reflect.get(obj, key)
+		},
+	})
+}
+
 /** Builds a settled logical answer whose rules are unmet, with the members a case gives. */
 export function buildLogicalAnswer(
 	definition: LogicalDefinition,
@@ -1579,6 +1598,15 @@ export function buildProgramContractCases() {
 				},
 				{
 					direction: 'producer implies wire after projection',
+					name: 'aggregate summary',
+					wire: aggregateSummaryContract,
+					guard: isAggregateSummary,
+					positive: batch,
+					negative: {},
+					project: () => projectAggregateSummary(batch),
+				},
+				{
+					direction: 'producer implies wire after projection',
 					name: 'aggregate result',
 					wire: aggregateResultContract,
 					guard: isAggregateResult,
@@ -1626,6 +1654,23 @@ export function buildProgramDepth(depth: number, levels: boolean): Record<string
 	return {
 		...(levels ? { level: 200 - depth } : {}),
 		...(depth === 1 ? {} : { nested: buildProgramDepth(depth - 1, levels) }),
+	}
+}
+
+/** Yields items lazily as a single-use generator. */
+export function* yieldSubjects(items: readonly Subject[]): Generator<Subject> {
+	for (const item of items) yield item
+}
+
+/** Drains a `Program.stream` generator cleanly and returns both yielded results and final summary. */
+export function drainStream(stream: Generator<ProgramResult, AggregateSummary, void>): {
+	readonly results: readonly ProgramResult[]
+	readonly summary: AggregateSummary
+} {
+	const results: ProgramResult[] = []
+	for (let step = stream.next(); ; step = stream.next()) {
+		if (step.done) return { results, summary: step.value }
+		results.push(step.value)
 	}
 }
 

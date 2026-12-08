@@ -237,19 +237,20 @@ export interface ProgramResult {
 }
 
 /**
- * Describes a batch program outcome across every subject.
+ * Describes a batch program summary across every subject without retaining per-subject results.
  *
  * @remarks
- * `faults`, `repairs`, and `defaulted` gather every subject's, each once by path, and each
- * subject keeps its own. `refusals` lists every subject's in order, then the gates', whose `path`
- * opens with `aggregate`. `success` is false exactly when `refusals` or `faults` holds an entry.
- * `sums` and `groups` read only subjects the door admitted. While any subject is refused the sums
- * are not the batch's, so no subject reads the `aggregate` projection and no gate runs.
+ * Carries batch determinations, partition groups, status tallies, counts, sums,
+ * and aggregated `refusals`, `faults`, `repairs`, and `defaulted` fields. In
+ * `Program.execute(subjects[])`, `trace` concatenates every subject trace followed
+ * by aggregate gate trace; in `Program.stream(subjects)`, each yielded
+ * {@link ProgramResult} carries its own `trace`, so `AggregateSummary.trace` holds
+ * batch-level aggregate gate trace entries only (or `[]` when tracing is disabled
+ * or no aggregate gates ran).
  */
-export interface AggregateResult {
+export interface AggregateSummary {
 	readonly id: string
 	readonly name: string
-	readonly subjects: readonly ProgramResult[]
 	readonly determinations: readonly Determination[]
 	readonly groups: readonly AggregateGroup[]
 	readonly tallies: Readonly<Record<Status, Tally>>
@@ -264,12 +265,28 @@ export interface AggregateResult {
 }
 
 /**
+ * Describes a batch program outcome across every subject.
+ *
+ * @remarks
+ * `faults`, `repairs`, and `defaulted` gather every subject's, each once by path, and each
+ * subject keeps its own. `refusals` lists every subject's in order, then the gates', whose `path`
+ * opens with `aggregate`. `success` is false exactly when `refusals` or `faults` holds an entry.
+ * `sums` and `groups` read only subjects the door admitted. While any subject is refused the sums
+ * are not the batch's, so no subject reads the `aggregate` projection and no gate runs.
+ */
+export interface AggregateResult extends AggregateSummary {
+	readonly subjects: readonly ProgramResult[]
+}
+
+/**
  * Describes the push observation surface of a {@link ProgramInterface}.
  *
  * @remarks
  * `rate` fires only when at least one line was selected. `determine` fires once
  * per notice, then once per applied limit. `decide` fires only when a disposition
- * was reached.
+ * was reached. `aggregate` fires at completion of `Program.execute(subjects[])`;
+ * `Program.stream(subjects)` emits per-subject events and batch gate `determine`
+ * events, without emitting `aggregate` (which carries {@link AggregateResult}).
  */
 export type ProgramEventMap = {
 	readonly qualify: readonly [result: QualificationResult]
@@ -290,7 +307,9 @@ export type ProgramEventMap = {
  * owned when omitted. `engine` — an injected, caller-owned reason engine;
  * created and owned when omitted. `validate` — if `true`, the program validates
  * the definition at construction; if `false`, it compiles the definition
- * unvalidated. Default: {@link DEFAULT_PROGRAM_VALIDATE}. `on` — initial
+ * unvalidated. Default: {@link DEFAULT_PROGRAM_VALIDATE}. `trace` — if `true`,
+ * records reasoning trace entries; if `false`, suppresses trace output across
+ * owned and borrowed parts. Default: `DEFAULT_TRACE` (`true`). `on` — initial
  * emitter hooks. `error` — the emitter's listener-error handler.
  */
 export interface ProgramOptions {
@@ -298,6 +317,7 @@ export interface ProgramOptions {
 	readonly rater?: RaterInterface
 	readonly engine?: ReasonInterface
 	readonly validate?: boolean
+	readonly trace?: boolean
 	readonly on?: EmitterHooks<ProgramEventMap>
 	readonly error?: EmitterErrorHandler
 }
@@ -382,6 +402,41 @@ export interface ProgramInterface {
 	 */
 	execute(subject: Subject): ProgramResult
 	/**
+	 * Streams per-subject execution results one by one, returning an
+	 * {@link AggregateSummary} when iteration completes.
+	 *
+	 * @remarks
+	 * Validates liveliness and `Iterable` shape synchronously before returning the
+	 * generator. When the definition declares no `aggregate`, subjects stream in
+	 * one pass with `O(1)` memory overhead; when `aggregate` is present, input
+	 * subjects are buffered, asserted, and summed in a first pass before yielding
+	 * results and running batch aggregate gates in a second pass. Emits
+	 * per-subject events (`qualify`, `rate`, `determine`, `decide`, `execute`) and
+	 * batch gate `determine`, without emitting `aggregate`. `AggregateSummary.trace`
+	 * carries batch-level aggregate gate trace entries only so default `trace: true`
+	 * never retains `O(N)` per-subject trace arrays.
+	 *
+	 * @param subjects - The subjects to execute, in iteration order
+	 * @returns A generator yielding each {@link ProgramResult} and returning the batch {@link AggregateSummary}
+	 * @throws {@link ProgramError} Thrown when the program has been destroyed (`'DESTROYED'`).
+	 * @throws {@link ProgramError} Thrown when `subjects` is not an iterable object,
+	 * a subject is not a record, or a borrowed qualifier, rater, or reason engine
+	 * returns an off-contract result (`'MISMATCH'`).
+	 * @throws {@link ProgramError} Thrown when a subject carries the reserved `aggregate` or `outcome` key (`'RESERVED'`).
+	 *
+	 * @example
+	 * ```ts
+	 * import { createProgram } from '@orkestrel/program'
+	 *
+	 * const program = createProgram(definition)
+	 * const stream = program.stream([{ id: 'risk-1', licensed: true }])
+	 * stream.next() // { done: false, value: ProgramResult }
+	 * stream.next() // { done: true, value: AggregateSummary }
+	 * program.destroy()
+	 * ```
+	 */
+	stream(subjects: Iterable<Subject>): Generator<ProgramResult, AggregateSummary, void>
+	/**
 	 * Validates this program's definition and every nested definition.
 	 *
 	 * @remarks
@@ -446,7 +501,9 @@ export type ProgramManagerEventMap = {
  * owned when omitted. `programs` — seed definitions compiled in order.
  * `validate` — if `true`, the manager validates each seeded and added
  * definition; if `false`, it compiles each definition unvalidated.
- * Default: {@link DEFAULT_PROGRAM_VALIDATE}. `on` — initial emitter hooks.
+ * Default: {@link DEFAULT_PROGRAM_VALIDATE}. `trace` — if `true`, owned
+ * components and compiled programs record reasoning traces; if `false`, traces
+ * are suppressed. Default: `DEFAULT_TRACE` (`true`). `on` — initial emitter hooks.
  * `error` — the emitter's listener-error handler.
  */
 export interface ProgramManagerOptions {
@@ -455,6 +512,7 @@ export interface ProgramManagerOptions {
 	readonly engine?: ReasonInterface
 	readonly programs?: readonly ProgramDefinition[]
 	readonly validate?: boolean
+	readonly trace?: boolean
 	readonly on?: EmitterHooks<ProgramManagerEventMap>
 	readonly error?: EmitterErrorHandler
 }
@@ -534,8 +592,8 @@ export interface ProgramManagerInterface {
 	 *
 	 * @remarks
 	 * The compiled program borrows the manager's shared qualifier, rater, and reason
-	 * engine, and inherits the manager's `validate` option. After appending the
-	 * program, the `add` event fires with its id.
+	 * engine, and inherits the manager's `validate` and `trace` options. After
+	 * appending the program, the `add` event fires with its id.
 	 *
 	 * @param definition - The authored program definition to compile
 	 * @returns The compiled program
