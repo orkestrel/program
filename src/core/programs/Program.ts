@@ -5,7 +5,6 @@ import type { RaterInterface, RatingResult } from '@orkestrel/rater'
 import type {
 	LogicalResult,
 	ReasonInterface,
-	ReasonRefusal,
 	ReasonValidationResult,
 	Subject,
 	SubjectAdmission,
@@ -16,6 +15,7 @@ import type {
 	AggregateResult,
 	AggregateSummary,
 	Determination,
+	ProgramBatchGate,
 	ProgramDefinition,
 	ProgramEventMap,
 	ProgramInterface,
@@ -181,7 +181,7 @@ export class Program implements ProgramInterface {
 		)
 		this.#emitter = new Emitter(pickDefined({ on: resolved.on, error: resolved.error }))
 		const prepared = attempt(() => {
-			if (!isRecord(definition)) {
+			if (typeof definition !== 'object' || definition === null) {
 				throw new ProgramError('DEFINITION', 'Program definition must be a record')
 			}
 			const cloned = attempt(() => structuredClone(definition))
@@ -194,6 +194,9 @@ export class Program implements ProgramInterface {
 				)
 			}
 			const candidate = cloned.value
+			if (!isRecord(candidate)) {
+				throw new ProgramError('DEFINITION', 'Program definition must be a record')
+			}
 			if (
 				!isString(candidate.id) ||
 				!isString(candidate.name) ||
@@ -479,10 +482,7 @@ export class Program implements ProgramInterface {
 
 	*#streamBatch(subjects: Iterable<Subject>): Generator<ProgramResult, AggregateSummary, void> {
 		this.#alive()
-		const batch = new ProgramBatch(this.definition, {
-			collectSubjectTraces: false,
-			collectResults: false,
-		})
+		const batch = new ProgramBatch(this.definition)
 		if (this.definition.aggregate === undefined) {
 			for (const rawSubject of subjects) {
 				this.#alive()
@@ -502,7 +502,7 @@ export class Program implements ProgramInterface {
 			(subject) => this.#door.admit(subject, this.definition.shape),
 			() => this.#alive(),
 		)
-		const length = batch.size()
+		const length = batch.count
 		for (let index = 0; index < length; index += 1) {
 			this.#alive()
 			const slot = batch.take(index)
@@ -512,8 +512,8 @@ export class Program implements ProgramInterface {
 			yield result
 		}
 		this.#alive()
-		const gates = batch.whole()
-			? this.#aggregateLimits(batch.size(), batch.sums(), batch.groups())
+		const gates = batch.whole
+			? this.#aggregateLimits(batch.count, batch.sums(), batch.groups())
 			: undefined
 		return batch.summary(this.#collectGateOutcome(gates))
 	}
@@ -789,10 +789,7 @@ export class Program implements ProgramInterface {
 	}
 
 	#aggregate(subjects: readonly Subject[]): AggregateResult {
-		const batch = new ProgramBatch(this.definition, {
-			collectSubjectTraces: this.#trace,
-			collectResults: true,
-		})
+		const batch = new ProgramBatch(this.definition, { trace: this.#trace, results: true })
 		if (this.definition.aggregate === undefined) {
 			for (const rawSubject of subjects) assertProgramSubject(rawSubject)
 			for (const rawSubject of subjects) {
@@ -823,15 +820,15 @@ export class Program implements ProgramInterface {
 		}
 
 		batch.prepare(subjects, (subject) => this.#door.admit(subject, this.definition.shape))
-		const length = batch.size()
+		const length = batch.count
 		for (let index = 0; index < length; index += 1) {
 			const slot = batch.take(index)
 			if (slot === undefined) continue
 			const result = this.#subject(slot.admission, slot.projection)
 			batch.record(result, slot.admission.subject)
 		}
-		const gates = batch.whole()
-			? this.#aggregateLimits(batch.size(), batch.sums(), batch.groups())
+		const gates = batch.whole
+			? this.#aggregateLimits(batch.count, batch.sums(), batch.groups())
 			: undefined
 		const summary = batch.summary(this.#collectGateOutcome(gates))
 		const aggregateResult: AggregateResult = {
@@ -858,14 +855,7 @@ export class Program implements ProgramInterface {
 		gates:
 			| { readonly determinations: readonly Determination[]; readonly resolved?: LogicalResult }
 			| undefined,
-	):
-		| {
-				readonly determinations: readonly Determination[]
-				readonly refusals: readonly ReasonRefusal[]
-				readonly resolved: LogicalResult | undefined
-				readonly includeTrace: boolean
-		  }
-		| undefined {
+	): ProgramBatchGate | undefined {
 		if (gates === undefined) return undefined
 		const resolved = gates.resolved
 		const part: ProgramPart = 'aggregate'
@@ -882,7 +872,7 @@ export class Program implements ProgramInterface {
 			determinations: gates.determinations,
 			refusals,
 			resolved,
-			includeTrace: this.#trace,
+			trace: this.#trace,
 		}
 	}
 

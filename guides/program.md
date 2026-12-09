@@ -150,6 +150,10 @@ manager.destroy()
 | `ProgramExtension`        | interface | `{ id?, name?, description?, qualification?, rating?, notices?, authority?, aggregate?, metadata?, shape? }`                                                                                                                                                                                                                                                                                  | Carries optional overrides merged over a `ProgramDefinition`.                                          |
 | `ProgramResult`           | interface | `{ id, name, eligibility, status, disposition?, qualification, rating?, determinations, success, trace, refusals, faults, repairs, defaulted }`                                                                                                                                                                                                                                               | Describes one subject's complete program outcome.                                                      |
 | `AggregateSummary`        | interface | `{ id, name, determinations, groups, tallies, count, sums, success, trace, refusals, faults, repairs, defaulted }`                                                                                                                                                                                                                                                                            | Describes a batch program summary across every subject without retaining per-subject results.          |
+| `ProgramBatchOptions`     | interface | `{ trace?, results? }`                                                                                                                                                                                                                                                                                                                                                                        | Describes the options for the `ProgramBatch` constructor.                                              |
+| `ProgramBatchSlot`        | interface | `{ admission, projection }`                                                                                                                                                                                                                                                                                                                                                                   | Describes one prepared batch slot, consumed once by `ProgramBatchInterface.take`.                      |
+| `ProgramBatchGate`        | interface | `{ determinations, refusals, resolved, trace }`                                                                                                                                                                                                                                                                                                                                               | Describes the batch-level gate outcome folded into `ProgramBatchInterface.summary`.                    |
+| `ProgramBatchInterface`   | interface | `{ count, advance(), whole, sums(), groups(), results(), prepare(), take(), record(), summary() }`                                                                                                                                                                                                                                                                                            | Defines the per-call accumulator of one batch or stream execution on a compiled program.               |
 | `AggregateResult`         | interface | `{ subjects }`                                                                                                                                                                                                                                                                                                                                                                                | Describes a batch program outcome across every subject.                                                |
 | `ProgramEventMap`         | type      | `{ readonly qualify: readonly [result: QualificationResult]; readonly rate: readonly [result: RatingResult]; readonly determine: readonly [result: Determination]; readonly decide: readonly [disposition: Disposition, result: ProgramResult]; readonly execute: readonly [result: ProgramResult]; readonly aggregate: readonly [result: AggregateResult]; readonly destroy: readonly []; }` | Describes the push observation surface of a `ProgramInterface`.                                        |
 | `ProgramOptions`          | interface | `{ qualifier?, rater?, engine?, validate?, trace?, on?, error? }`                                                                                                                                                                                                                                                                                                                             | Describes the options for `createProgram` / the `Program` constructor.                                 |
@@ -479,10 +483,11 @@ The compiled contracts of what is flat enough to compile at import.
 
 ### Classes
 
-| Name             | Kind  | Signature                                                                           | Summary                                                                                                                                                       |
-| ---------------- | ----- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Program`        | class | `new (definition: ProgramDefinition, options?: ProgramOptions) => ProgramInterface` | Composes one qualifier and one rater over a shared reason engine, compiling one authored definition and executing single subjects or aggregate-aware batches. |
-| `ProgramManager` | class | `new (options?: ProgramManagerOptions) => ProgramManagerInterface`                  | Manages compiled `ProgramInterface` programs in order, sharing one qualifier, rater, and reason engine across every program it compiles.                      |
+| Name             | Kind  | Signature                                                                                     | Summary                                                                                                                                                       |
+| ---------------- | ----- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Program`        | class | `new (definition: ProgramDefinition, options?: ProgramOptions) => ProgramInterface`           | Composes one qualifier and one rater over a shared reason engine, compiling one authored definition and executing single subjects or aggregate-aware batches. |
+| `ProgramBatch`   | class | `new (definition: ProgramDefinition, options?: ProgramBatchOptions) => ProgramBatchInterface` | Holds the per-call accumulation, partitioning, and deduplicated audit logs of one batch or stream execution on a compiled program.                            |
+| `ProgramManager` | class | `new (options?: ProgramManagerOptions) => ProgramManagerInterface`                            | Manages compiled `ProgramInterface` programs in order, sharing one qualifier, rater, and reason engine across every program it compiles.                      |
 
 The package has no entity named `Rater`. Rating remains a sibling concern.
 
@@ -548,6 +553,55 @@ manager.destroy()
 
 The manager does not expose `execute`. Consumers deliberately choose a program, which
 keeps execution and collection responsibilities separate.
+
+#### `ProgramBatchInterface`
+
+`ProgramBatch` is the per-call accumulator behind `execute(subjects)` and `stream(subjects)`.
+`count` and `whole` are readonly scalar facts; `sums`, `groups`, and `results` return fresh
+snapshots, and `summary` is a pure, repeatable projection that returns fresh arrays and records,
+so a later `record` never alters a summary already returned. Repeating `prepare` adds to the
+existing sums and groups and never repeats a partition key. The `trace` and `results` options
+each default to `false`.
+
+| Method    | Returns                            | Summary                                                                                      |
+| --------- | ---------------------------------- | -------------------------------------------------------------------------------------------- |
+| `advance` | `void`                             | Increments the subject count for one streamed or unaggregated subject.                       |
+| `sums`    | `Readonly<Record<string, number>>` | Returns the batch-wide summed aggregate fields.                                              |
+| `groups`  | `readonly AggregateGroup[]`        | Returns the insertion-ordered partition groups accumulated during preparation.               |
+| `results` | `readonly ProgramResult[]`         | Returns the recorded per-subject results when the batch retains them.                        |
+| `prepare` | `void`                             | Asserts every subject, admits each through the door, and prepares batch sums and partitions. |
+| `take`    | `ProgramBatchSlot \| undefined`    | Consumes and releases the prepared slot at `index`.                                          |
+| `record`  | `void`                             | Folds one settled subject result into tallies, sums, audit logs, and the optional logs.      |
+| `summary` | `AggregateSummary`                 | Projects the batch and an optional gate outcome into an `AggregateSummary`.                  |
+
+`whole` is `true` only when every counted subject passed `prepare`. `advance` counts a subject
+without admitting it, so `whole` is `false` after any `advance`. Never mix `advance` and `prepare`
+on one batch: a prepared batch uses `prepare`, `take`, and `record`, and a streamed batch uses
+`advance` and `record`.
+
+```ts
+// Prepared batch: every subject is admitted through the door.
+const prepared = new ProgramBatch(definition, { results: true })
+
+prepared.prepare(subjects, (subject) => door.admit(subject, definition.shape))
+prepared.count // subjects.length
+prepared.whole // true
+prepared.sums()
+prepared.groups()
+prepared.take(0)
+prepared.record(result, subject)
+prepared.results()
+prepared.summary()
+
+// Streamed batch: subjects are counted one at a time and never prepared.
+const streamed = new ProgramBatch(definition)
+
+streamed.advance()
+streamed.count // 1
+streamed.whole // false
+streamed.record(result, subject)
+streamed.summary()
+```
 
 ## Contract
 

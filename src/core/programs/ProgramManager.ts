@@ -57,7 +57,7 @@ import { isProgramManagerSnapshot } from '../validators.js'
  */
 export class ProgramManager implements ProgramManagerInterface {
 	readonly #emitter: Emitter<ProgramManagerEventMap>
-	readonly #programs: ProgramInterface[] = []
+	readonly #programs = new Map<string, ProgramInterface>()
 	readonly #qualifier: QualifierInterface
 	readonly #rater: RaterInterface
 	readonly #engine: ReasonInterface
@@ -193,7 +193,7 @@ export class ProgramManager implements ProgramManagerInterface {
 	 */
 	get count(): number {
 		this.#alive()
-		return this.#programs.length
+		return this.#programs.size
 	}
 
 	/**
@@ -215,7 +215,7 @@ export class ProgramManager implements ProgramManagerInterface {
 	 */
 	has(id: string): boolean {
 		this.#alive()
-		return this.#programs.some((program) => program.id === id)
+		return this.#programs.has(id)
 	}
 
 	/**
@@ -237,7 +237,7 @@ export class ProgramManager implements ProgramManagerInterface {
 	 */
 	program(id: string): ProgramInterface | undefined {
 		this.#alive()
-		return this.#programs.find((program) => program.id === id)
+		return this.#programs.get(id)
 	}
 
 	/**
@@ -262,7 +262,7 @@ export class ProgramManager implements ProgramManagerInterface {
 	 */
 	programs(): readonly ProgramInterface[] {
 		this.#alive()
-		return [...this.#programs]
+		return [...this.#programs.values()]
 	}
 
 	/**
@@ -279,11 +279,13 @@ export class ProgramManager implements ProgramManagerInterface {
 	 * (`'DESTROYED'`).
 	 * @throws {@link ProgramError} Thrown when the manager already carries the
 	 * definition's id, or the definition repeats a rating-line or notice id
-	 * (`'DUPLICATE'`).
+	 * (`'DUPLICATE'`). The definition is cloned and validated first, so a definition
+	 * that is both a duplicate and invalid fails with `'DEFINITION'`, never `'DUPLICATE'`.
 	 * @throws {@link ProgramError} Thrown when a ruling or notice scope names no
 	 * rating line (`'MISSING'`).
-	 * @throws {@link ProgramError} Thrown when validation is enabled and the
-	 * definition fails (`'DEFINITION'`).
+	 * @throws {@link ProgramError} Thrown when the definition is not a cloneable record,
+	 * or validation is enabled and the definition fails (`'DEFINITION'`). The check
+	 * precedes the `'DUPLICATE'` check.
 	 *
 	 * @example
 	 * ```ts
@@ -296,19 +298,9 @@ export class ProgramManager implements ProgramManagerInterface {
 	 */
 	add(definition: ProgramDefinition): ProgramInterface {
 		this.#alive()
-		if (!isRecord(definition)) {
-			throw new ProgramError('DEFINITION', 'Program definition must be a record')
-		}
-		if (!isString(definition.id)) {
-			throw new ProgramError('DEFINITION', 'Program definition id must be a string')
-		}
-		if (this.has(definition.id)) {
-			throw new ProgramError(
-				'DUPLICATE',
-				`Program "${definition.id}" already exists`,
-				definition.id,
-			)
-		}
+		// Compile first: `Program` refuses a non-object by `typeof` and clones the definition before
+		// it reads or inspects it, so no Proxy trap runs, and the duplicate check reads the id the
+		// program froze.
 		const program = createProgram(definition, {
 			qualifier: this.#qualifier,
 			rater: this.#rater,
@@ -316,8 +308,14 @@ export class ProgramManager implements ProgramManagerInterface {
 			validate: this.#validate,
 			trace: this.#trace,
 		})
-		this.#programs.push(program)
-		this.#emitter.emit('add', program.id)
+		const id = program.id
+		if (this.#programs.has(id)) {
+			// The orphan was never registered, so it fires no manager `remove`.
+			program.destroy()
+			throw new ProgramError('DUPLICATE', `Program "${id}" already exists`, id)
+		}
+		this.#programs.set(id, program)
+		this.#emitter.emit('add', id)
 		return program
 	}
 
@@ -414,7 +412,7 @@ export class ProgramManager implements ProgramManagerInterface {
 	snapshot(): ProgramManagerSnapshot {
 		this.#alive()
 		return {
-			programs: this.#programs.map((program) => structuredClone(program.definition)),
+			programs: [...this.#programs.values()].map((program) => structuredClone(program.definition)),
 			validate: this.#validate,
 			trace: this.#trace,
 		}
@@ -451,19 +449,20 @@ export class ProgramManager implements ProgramManagerInterface {
 	}
 
 	#drain(): void {
-		for (const program of this.#programs.splice(0)) {
+		const programs = [...this.#programs.values()]
+		this.#programs.clear()
+		for (const program of programs) {
 			program.destroy()
 			this.#emitter.emit('remove', program.id)
 		}
 	}
 
 	#removeOne(id: string): boolean {
-		const index = this.#programs.findIndex((program) => program.id === id)
-		if (index < 0) return false
-		const removed = this.#programs.splice(index, 1)[0]
+		const removed = this.#programs.get(id)
 		if (removed === undefined) return false
+		this.#programs.delete(id)
 		removed.destroy()
-		this.#emitter.emit('remove', removed.id)
+		this.#emitter.emit('remove', id)
 		return true
 	}
 

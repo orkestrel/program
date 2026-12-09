@@ -12,10 +12,12 @@ import type {
 	CheckResult,
 	CheckState,
 	LogicalDefinition,
+	LogicalResult,
 	ReasonInterface,
 	ReasonRefusal,
 	ReasonValidationResult,
 	Subject,
+	SubjectAdmission,
 } from '@orkestrel/reason'
 import type { PROGRAM_PARTS, STATUSES } from './constants.js'
 
@@ -290,6 +292,143 @@ export interface AggregateSummary {
  */
 export interface AggregateResult extends AggregateSummary {
 	readonly subjects: readonly ProgramResult[]
+}
+
+/**
+ * Describes the options for the `ProgramBatch` constructor.
+ *
+ * @remarks
+ * `trace` — if `true`, the batch folds every recorded subject's trace entries into its
+ * summary trace; if `false`, only batch gate trace is kept. Default: `false`. `results` — if
+ * `true`, the batch retains every recorded {@link ProgramResult} for `results()`; if `false`, it
+ * retains none, so a stream stays `O(1)` in retained results. Default: `false`.
+ */
+export interface ProgramBatchOptions {
+	readonly trace?: boolean
+	readonly results?: boolean
+}
+
+/**
+ * Describes one prepared batch slot, consumed once by {@link ProgramBatchInterface.take}.
+ *
+ * @remarks
+ * `admission` is what the subject door admitted or refused. `projection` is the subject's private
+ * aggregate projection, and is `undefined` for a refused subject, an unaggregated program, or a
+ * batch the door refused any subject of.
+ */
+export interface ProgramBatchSlot {
+	readonly admission: SubjectAdmission
+	readonly projection: AggregateProjection | undefined
+}
+
+/**
+ * Describes the batch-level gate outcome folded into {@link ProgramBatchInterface.summary}.
+ *
+ * @remarks
+ * `resolved` is the gate evaluation, absent when the definition declares no gates. `trace` — if
+ * `true`, the resolved gate trace joins the summary trace; if `false`, it does not.
+ */
+export interface ProgramBatchGate {
+	readonly determinations: readonly Determination[]
+	readonly refusals: readonly ReasonRefusal[]
+	readonly resolved: LogicalResult | undefined
+	readonly trace: boolean
+}
+
+/**
+ * Defines the per-call accumulator of one batch or stream execution on a compiled program.
+ *
+ * @remarks
+ * One batch lives for one `execute(subjects)` or `stream(subjects)` call. It holds every
+ * counter, sum buffer, partition group, slot, and deduplicated audit log of that call, so no
+ * generator step carries loose mutable state. `count` is the lone tally the batch exposes, so it
+ * keeps the bare name, and `whole` is the one derived scalar fact beside it.
+ *
+ * The lifecycle runs in this order. `advance()` increments `count` for a streamed or
+ * unaggregated subject when `prepare()` is not used. `prepare()` validates, admits, and
+ * partitions subjects for `take(index)` and `record(...)`, and repeating it adds no duplicate
+ * partition key. `summary(gate?)` is a pure, repeatable projection. `whole`, `sums()`,
+ * `groups()`, and `results()` return snapshots.
+ *
+ * `whole` is `true` only when every counted subject passed `prepare()`. `advance()` and
+ * `prepare()` must not be mixed on one batch: `advance()` counts a subject without admitting it,
+ * so `whole` turns `false` and `take(index)` returns no projection.
+ *
+ * @example
+ * ```ts
+ * import { ProgramBatch } from '@orkestrel/program'
+ *
+ * const batch = new ProgramBatch(definition, { results: true })
+ * batch.advance()
+ * batch.count // 1
+ * ```
+ */
+export interface ProgramBatchInterface {
+	/**
+	 * Holds how many subjects the batch has recorded or prepared.
+	 *
+	 * @returns The total subject count
+	 */
+	readonly count: number
+	/** Increments the subject count for one streamed or unaggregated subject. */
+	advance(): void
+	/** Holds whether every counted subject passed `prepare()` through the subject door; true only then, and false after any `advance()`. Do not mix `advance()` and `prepare()` on one batch. */
+	readonly whole: boolean
+	/**
+	 * Returns the batch-wide summed aggregate fields.
+	 *
+	 * @returns A record of dot-joined field path to summed finite value
+	 */
+	sums(): Readonly<Record<string, number>>
+	/**
+	 * Returns the insertion-ordered partition groups accumulated during preparation.
+	 *
+	 * @returns The aggregate partition groups
+	 */
+	groups(): readonly AggregateGroup[]
+	/**
+	 * Returns the recorded per-subject results when the batch retains them.
+	 *
+	 * @returns The retained subject results, or an empty list when `results` is `false`
+	 */
+	results(): readonly ProgramResult[]
+	/**
+	 * Asserts every subject, admits each through the door, and prepares batch sums and partitions.
+	 *
+	 * @param subjects - The input subjects to assert and admit
+	 * @param admit - Admits one caller subject through the door
+	 * @param check - Optional callback invoked before each raw subject is inspected; it may throw to stop preparation
+	 */
+	prepare(
+		subjects: Iterable<Subject>,
+		admit: (subject: Subject) => SubjectAdmission,
+		check?: () => void,
+	): void
+	/**
+	 * Consumes and releases the prepared slot at `index`.
+	 *
+	 * @param index - The zero-based subject slot index
+	 * @returns The slot, or `undefined` when it was already taken
+	 */
+	take(index: number): ProgramBatchSlot | undefined
+	/**
+	 * Folds one settled subject result into tallies, sums, audit logs, and the optional logs.
+	 *
+	 * @param result - The subject's program result
+	 * @param admitted - The door-admitted subject record, or `undefined` when refused
+	 */
+	record(result: ProgramResult, admitted: Subject | undefined): void
+	/**
+	 * Projects the batch and an optional gate outcome into an {@link AggregateSummary}.
+	 *
+	 * @remarks
+	 * A pure, repeatable projection: it changes no batch state, and each call returns fresh arrays
+	 * and records that later `record(...)` calls do not alter.
+	 *
+	 * @param gate - Optional batch-level gate outcome
+	 * @returns A summary covering every processed subject and the batch gate
+	 */
+	summary(gate?: ProgramBatchGate): AggregateSummary
 }
 
 /**

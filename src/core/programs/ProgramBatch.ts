@@ -1,16 +1,24 @@
-import type { AuditFault, FieldPath } from '@orkestrel/contract'
-import type { LogicalResult, ReasonRefusal, Subject, SubjectAdmission } from '@orkestrel/reason'
+import type { AuditFault, FieldPath, OptionFieldsFor } from '@orkestrel/contract'
+import type { ReasonRefusal, Subject, SubjectAdmission } from '@orkestrel/reason'
 import type {
 	AggregateGroup,
-	AggregateProjection,
 	AggregateSummary,
-	Determination,
+	ProgramBatchGate,
+	ProgramBatchInterface,
+	ProgramBatchOptions,
+	ProgramBatchSlot,
 	ProgramDefinition,
 	ProgramResult,
 	Status,
 	Tally,
 } from '../types.js'
-import { isFiniteNumber, resolveField } from '@orkestrel/contract'
+import {
+	defaultOption,
+	isBoolean,
+	isFiniteNumber,
+	resolveField,
+	resolveOptions,
+} from '@orkestrel/contract'
 import { formatField } from '@orkestrel/reason'
 import { assertProgramSubject, formatGroupKey } from '../helpers.js'
 
@@ -22,13 +30,24 @@ import { assertProgramSubject, formatGroupKey } from '../helpers.js'
  * Every mutable counter, sum buffer, slot list, and log of one `execute(subjects)`
  * or `stream(subjects)` invocation lives in `#` fields of this per-call entity
  * so yielding generators carry no loose mutable records or array cells across steps.
+ * `summary()` and the snapshot accessors return fresh arrays and records, so a returned
+ * value never changes after a later `record(...)` or `prepare(...)`.
+ *
+ * @example
+ * ```ts
+ * import { ProgramBatch } from '@orkestrel/program'
+ *
+ * const batch = new ProgramBatch(definition, { results: true })
+ * batch.advance()
+ * batch.count // 1
+ * ```
  */
-export class ProgramBatch {
+export class ProgramBatch implements ProgramBatchInterface {
 	readonly #id: string
 	readonly #name: string
 	readonly #hasAggregate: boolean
 	readonly #partition: FieldPath | undefined
-	readonly #collectSubjectTraces: boolean
+	readonly #includeTrace: boolean
 	readonly #sumFields: ReadonlyArray<readonly [string, FieldPath]>
 	readonly #results: ProgramResult[] | undefined
 	readonly #slots: Array<
@@ -41,7 +60,6 @@ export class ProgramBatch {
 	readonly #conditionalSums: Float64Array
 	readonly #unratedSums: Float64Array
 	readonly #eligibleSums: Float64Array
-	readonly #groupData = new Map<string, Float64Array>()
 	readonly #groupsByKey = new Map<string, AggregateGroup>()
 	readonly #groupList: AggregateGroup[] = []
 	readonly #refusals: ReasonRefusal[] = []
@@ -67,19 +85,24 @@ export class ProgramBatch {
 	 * Creates one per-call batch accumulator for a program definition.
 	 *
 	 * @param definition - The program definition executed by the batch
-	 * @param options - Controls whether subject results and subject traces are retained
+	 * @param options - Optional switches for retaining subject traces and subject results
 	 */
-	constructor(
-		definition: ProgramDefinition,
-		options: { readonly collectSubjectTraces: boolean; readonly collectResults: boolean },
-	) {
+	constructor(definition: ProgramDefinition, options?: ProgramBatchOptions) {
+		const resolved = resolveOptions(
+			options,
+			{
+				trace: defaultOption(isBoolean, false),
+				results: defaultOption(isBoolean, false),
+			} satisfies OptionFieldsFor<ProgramBatchOptions>,
+			{ door: 'ProgramBatch' },
+		)
 		this.#id = definition.id
 		this.#name = definition.name
 		const aggregate = definition.aggregate
 		this.#hasAggregate = aggregate !== undefined
 		this.#partition = aggregate?.partition
-		this.#collectSubjectTraces = options.collectSubjectTraces
-		this.#results = options.collectResults ? [] : undefined
+		this.#includeTrace = resolved.trace
+		this.#results = resolved.results ? [] : undefined
 		this.#sumFields = (aggregate?.fields ?? []).map((field): readonly [string, FieldPath] => [
 			formatField(field),
 			field,
@@ -96,123 +119,224 @@ export class ProgramBatch {
 	}
 
 	/**
-	 * Returns the number of subjects recorded or prepared in this batch.
+	 * Holds how many subjects the batch has recorded or prepared.
 	 *
 	 * @returns The total subject count
+	 *
+	 * @example
+	 * ```ts
+	 * import { ProgramBatch } from '@orkestrel/program'
+	 *
+	 * const batch = new ProgramBatch(definition)
+	 * batch.advance()
+	 * batch.count // 1
+	 * ```
 	 */
-	size(): number {
+	get count(): number {
 		return this.#count
 	}
 
 	/**
-	 * Increments the batch subject count for one streamed or unaggregated subject.
+	 * Holds whether every counted subject passed `prepare()` through the subject door.
+	 *
+	 * @remarks
+	 * `advance()` counts a subject without admitting it, so `whole` is `false` after any `advance()`.
+	 * Do not mix `advance()` and `prepare()` on one batch.
+	 *
+	 * @returns True only when every counted subject passed `prepare()`; false otherwise
+	 *
+	 * @example
+	 * ```ts
+	 * import { ProgramBatch } from '@orkestrel/program'
+	 *
+	 * const batch = new ProgramBatch(definition)
+	 * batch.whole // true
+	 * ```
+	 */
+	get whole(): boolean {
+		return this.#admitted === this.#count
+	}
+
+	/**
+	 * Increments the subject count for one streamed or unaggregated subject.
+	 *
+	 * @example
+	 * ```ts
+	 * import { ProgramBatch } from '@orkestrel/program'
+	 *
+	 * const batch = new ProgramBatch(definition)
+	 * batch.advance()
+	 * batch.count // 1
+	 * ```
 	 */
 	advance(): void {
 		this.#count += 1
 	}
 
 	/**
-	 * Reports whether every subject in the batch passed the subject door.
+	 * Returns the batch-wide summed aggregate fields.
 	 *
-	 * @returns True when no subject was refused by the door
-	 */
-	whole(): boolean {
-		return this.#admitted === this.#count
-	}
-
-	/**
-	 * Returns the batch-wide summed aggregate fields for this batch.
+	 * @returns A fresh record of dot-joined field path to summed finite value
 	 *
-	 * @returns A record of dot-joined field path to summed finite value
+	 * @example
+	 * ```ts
+	 * import { ProgramBatch } from '@orkestrel/program'
+	 *
+	 * const batch = new ProgramBatch(definition)
+	 * batch.sums() // {}
+	 * ```
 	 */
 	sums(): Readonly<Record<string, number>> {
-		return this.#sums
+		return { ...this.#sums }
 	}
 
 	/**
 	 * Returns the insertion-ordered partition groups accumulated during preparation.
 	 *
-	 * @returns The aggregate partition groups
+	 * @returns A fresh array of fresh aggregate partition groups
+	 *
+	 * @example
+	 * ```ts
+	 * import { ProgramBatch } from '@orkestrel/program'
+	 *
+	 * const batch = new ProgramBatch(definition)
+	 * batch.groups() // []
+	 * ```
 	 */
 	groups(): readonly AggregateGroup[] {
-		return this.#groupList
+		return this.#groupList.map((group) => ({
+			key: group.key,
+			count: group.count,
+			sums: { ...group.sums },
+		}))
 	}
 
 	/**
-	 * Returns the collected per-subject execution results when configured to retain them.
+	 * Returns the recorded per-subject results when the batch retains them.
 	 *
-	 * @returns The collected subject results
+	 * @returns A fresh array of retained subject results, or an empty array when `results` is `false`
+	 *
+	 * @example
+	 * ```ts
+	 * import { ProgramBatch } from '@orkestrel/program'
+	 *
+	 * const batch = new ProgramBatch(definition, { results: true })
+	 * batch.results() // []
+	 * ```
 	 */
 	results(): readonly ProgramResult[] {
-		return this.#results ?? []
+		return this.#results === undefined ? [] : [...this.#results]
 	}
 
 	/**
-	 * Validates all subjects, admits them at the door, and prepares batch sums and partitions.
+	 * Asserts every subject, admits each through the door, and prepares batch sums and partitions.
+	 *
+	 * @remarks
+	 * A repeated call adds to the existing sums and partition groups, and a partition key keeps the
+	 * one group it first created, in first-seen order.
 	 *
 	 * @param subjects - The input subjects to assert and admit
-	 * @param admit - Function admitting a single caller subject through the door
-	 * @param onSubject - Optional callback invoked before each raw subject is inspected
+	 * @param admit - Admits one caller subject through the door
+	 * @param check - Optional callback invoked before each raw subject is inspected; it may throw to stop preparation
+	 *
+	 * @example
+	 * ```ts
+	 * import { ProgramBatch } from '@orkestrel/program'
+	 * import { createSubjectDoor } from '@orkestrel/reason'
+	 *
+	 * const batch = new ProgramBatch(definition)
+	 * const door = createSubjectDoor()
+	 * batch.prepare(subjects, (subject) => door.admit(subject, definition.shape))
+	 * batch.count // subjects.length
+	 * ```
 	 */
 	prepare(
 		subjects: Iterable<Subject>,
 		admit: (subject: Subject) => SubjectAdmission,
-		onSubject?: () => void,
+		check?: () => void,
 	): void {
 		const asserted: Subject[] = []
 		for (const rawSubject of subjects) {
-			if (onSubject !== undefined) onSubject()
+			if (check !== undefined) check()
 			assertProgramSubject(rawSubject)
 			asserted.push(rawSubject)
 		}
 		const fieldCount = this.#sumFields.length
+		// Stage every count, sum, slot, and group delta in locals; commit only after `admit` returns
+		// for every subject, so a throw leaves the batch exactly as it was.
+		const stagedGroups = new Map<string, Float64Array>()
+		for (const [key, group] of this.#groupsByKey) {
+			const data = new Float64Array(fieldCount + 1)
+			data[fieldCount] = group.count
+			for (let index = 0; index < fieldCount; index += 1) {
+				const entry = this.#sumFields[index]
+				if (entry !== undefined) data[index] = group.sums[entry[0]] ?? 0
+			}
+			stagedGroups.set(key, data)
+		}
+		const stagedSums = new Float64Array(this.#batchSums)
+		const stagedSlots: Array<{
+			readonly admission: SubjectAdmission
+			readonly groupKey: string | undefined
+		}> = []
 		for (const subject of asserted) {
 			const admission = admit(subject)
-			this.#count += 1
 			const admitted = admission.subject
 			if (admitted === undefined) {
-				this.#slots.push({ admission, groupKey: undefined })
+				stagedSlots.push({ admission, groupKey: undefined })
 				continue
 			}
-			this.#admitted += 1
-			if (fieldCount > 0) this.#addSubjectSums(this.#batchSums, admitted)
+			if (fieldCount > 0) this.#addSubjectSums(stagedSums, admitted)
 			if (this.#partition === undefined) {
-				this.#slots.push({ admission, groupKey: undefined })
+				stagedSlots.push({ admission, groupKey: undefined })
 				continue
 			}
 			const groupKey = formatGroupKey(admitted, this.#partition)
-			const existing = this.#groupData.get(groupKey)
+			const existing = stagedGroups.get(groupKey)
 			const data = existing ?? new Float64Array(fieldCount + 1)
-			if (existing === undefined) this.#groupData.set(groupKey, data)
+			if (existing === undefined) stagedGroups.set(groupKey, data)
 			data[fieldCount] = (data[fieldCount] ?? 0) + 1
 			if (fieldCount > 0) this.#addSubjectSums(data, admitted)
-			this.#slots.push({ admission, groupKey })
+			stagedSlots.push({ admission, groupKey })
 		}
-
-		this.#sums = this.#buildSums(this.#batchSums)
-		for (const [key, data] of this.#groupData) {
-			const group: AggregateGroup = {
+		const stagedList: AggregateGroup[] = []
+		for (const [key, data] of stagedGroups) {
+			stagedList.push({
 				key,
 				count: data[fieldCount] ?? 0,
 				sums: this.#buildSums(data),
-			}
-			this.#groupList.push(group)
-			this.#groupsByKey.set(key, group)
+			})
 		}
-		this.#groupData.clear()
+
+		this.#count += stagedSlots.length
+		this.#admitted += stagedSlots.filter((slot) => slot.admission.subject !== undefined).length
+		this.#batchSums.set(stagedSums)
+		for (const slot of stagedSlots) this.#slots.push(slot)
+		this.#sums = this.#buildSums(this.#batchSums)
+		this.#groupList.length = 0
+		this.#groupsByKey.clear()
+		for (const group of stagedList) {
+			this.#groupList.push(group)
+			this.#groupsByKey.set(group.key, group)
+		}
 	}
 
 	/**
-	 * Consumes and releases the prepared admission and private aggregate projection at `index`.
+	 * Consumes and releases the prepared slot at `index`.
 	 *
 	 * @param index - The zero-based subject slot index
-	 * @returns The admitted slot and projection, or `undefined` if already taken
+	 * @returns The slot, or `undefined` when it was already taken
+	 *
+	 * @example
+	 * ```ts
+	 * import { ProgramBatch } from '@orkestrel/program'
+	 *
+	 * const batch = new ProgramBatch(definition)
+	 * batch.take(0) // undefined
+	 * ```
 	 */
-	take(
-		index: number,
-	):
-		| { readonly admission: SubjectAdmission; readonly projection: AggregateProjection | undefined }
-		| undefined {
+	take(index: number): ProgramBatchSlot | undefined {
+		if (!Number.isInteger(index) || index < 0 || index >= this.#slots.length) return undefined
 		const slot = this.#slots[index]
 		this.#slots[index] = undefined
 		if (slot === undefined) return undefined
@@ -234,10 +358,20 @@ export class ProgramBatch {
 	}
 
 	/**
-	 * Folds one settled per-subject result into tallies, sums, audit logs, and optional output logs.
+	 * Folds one settled subject result into tallies, sums, audit logs, and the optional logs.
 	 *
 	 * @param result - The subject's program result
 	 * @param admitted - The door-admitted subject record, or `undefined` when refused
+	 *
+	 * @example
+	 * ```ts
+	 * import { ProgramBatch } from '@orkestrel/program'
+	 *
+	 * const batch = new ProgramBatch(definition)
+	 * batch.advance()
+	 * batch.record(result, subject)
+	 * batch.summary().tallies.eligible.count // 1
+	 * ```
 	 */
 	record(result: ProgramResult, admitted: Subject | undefined): void {
 		this.#incrementStatus(result.status)
@@ -251,47 +385,55 @@ export class ProgramBatch {
 		this.#appendUniqueFaults(this.#faults, this.#seenFaults, result.faults)
 		this.#appendUniqueFaults(this.#repairs, this.#seenRepairs, result.repairs)
 		this.#appendUniqueFields(this.#defaulted, this.#seenDefaulted, result.defaulted)
-		if (this.#collectSubjectTraces) {
+		if (this.#includeTrace) {
 			for (const entry of result.trace) this.#trace.push(entry)
 		}
 		if (this.#results !== undefined) this.#results.push(result)
 	}
 
 	/**
-	 * Finalizes the batch and builds its immutable {@link AggregateSummary}.
+	 * Projects the batch and an optional gate outcome into an {@link AggregateSummary}.
 	 *
-	 * @param gates - Optional batch-level gate determinations, refusals, and resolved gate trace
-	 * @returns A fresh aggregate summary covering every processed subject and batch gate
+	 * @remarks
+	 * A pure, repeatable projection: it changes no batch state, and each call returns fresh arrays
+	 * and records that later `record(...)` calls do not alter.
+	 *
+	 * @param gate - Optional batch-level gate outcome
+	 * @returns A summary covering every processed subject and the batch gate
+	 *
+	 * @example
+	 * ```ts
+	 * import { ProgramBatch } from '@orkestrel/program'
+	 *
+	 * const batch = new ProgramBatch(definition)
+	 * batch.advance()
+	 * batch.summary().count // 1
+	 * ```
 	 */
-	summary(gates?: {
-		readonly determinations: readonly Determination[]
-		readonly refusals: readonly ReasonRefusal[]
-		readonly resolved: LogicalResult | undefined
-		readonly includeTrace: boolean
-	}): AggregateSummary {
-		if (gates !== undefined) {
-			for (const refusal of gates.refusals) this.#refusals.push(refusal)
-			if (gates.includeTrace && gates.resolved !== undefined) {
-				for (const entry of gates.resolved.trace) this.#trace.push(entry)
+	summary(gate?: ProgramBatchGate): AggregateSummary {
+		const refusals: ReasonRefusal[] = [...this.#refusals]
+		const trace: string[] = [...this.#trace]
+		if (gate !== undefined) {
+			for (const refusal of gate.refusals) refusals.push(refusal)
+			if (gate.trace && gate.resolved !== undefined) {
+				for (const entry of gate.resolved.trace) trace.push(entry)
 			}
 		}
-		if (this.#silent) {
-			this.#refusals.push({ cause: 'silent', path: ['aggregate'] })
-		}
+		if (this.#silent) refusals.push({ cause: 'silent', path: ['aggregate'] })
 		return {
 			id: this.#id,
 			name: this.#name,
-			determinations: gates?.determinations ?? [],
-			groups: this.#groupList,
+			determinations: gate === undefined ? [] : [...gate.determinations],
+			groups: this.groups(),
 			tallies: this.#buildTallies(),
 			count: this.#count,
-			sums: this.#sums,
-			success: this.#refusals.length === 0 && this.#faults.length === 0,
-			trace: this.#trace,
-			refusals: this.#refusals,
-			faults: this.#faults,
-			repairs: this.#repairs,
-			defaulted: this.#defaulted,
+			sums: { ...this.#sums },
+			success: refusals.length === 0 && this.#faults.length === 0,
+			trace,
+			refusals,
+			faults: [...this.#faults],
+			repairs: [...this.#repairs],
+			defaulted: [...this.#defaulted],
 		}
 	}
 

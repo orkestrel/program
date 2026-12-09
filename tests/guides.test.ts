@@ -24,7 +24,7 @@ const MODULES = Object.freeze({ [PACKAGE_NAME]: 'src/core' })
  * intentional rather than forgotten — and the assertion that follows it fails when a name
  * here stops being stranded, so the list cannot rot.
  */
-const INTERNAL: readonly string[] = Object.freeze(['class ProgramBatch'])
+const INTERNAL: readonly string[] = Object.freeze([])
 
 await new GuideCommand({
 	root: new URL('../', import.meta.url),
@@ -167,6 +167,10 @@ await new GuideCommand({
 			// collected line is the spec, the key, and each side's text or `absent` — the same
 			// worklist the native entry prints, so a failure here is read the way that command's
 			// output is.
+			it('keeps every documented declaration equal to its source', () => {
+				expect(report.declarations.filter((finding) => finding.spec === entry.spec)).toEqual([])
+			})
+
 			it('keeps every compared summary and example equal to its source', () => {
 				expect(report.drift.filter((finding) => finding.spec === entry.spec)).toEqual([])
 			})

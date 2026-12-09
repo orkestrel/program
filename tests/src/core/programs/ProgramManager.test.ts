@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { ContractError } from '@orkestrel/contract'
 import {
 	buildProgramDefinition,
 	createProgramManager,
@@ -345,13 +346,35 @@ describe('ProgramManager', () => {
 			}
 		})
 
-		it('rejects malformed options via resolveOptions while allowing validate: false extra program keys', () => {
-			expect(
-				captureError(() => Reflect.apply(createProgramManager, undefined, [{ trace: 'no' }])),
-			).toBeDefined()
-			expect(
-				captureError(() => Reflect.apply(createProgramManager, undefined, [{ programs: 'bad' }])),
-			).toBeDefined()
+		it('rejects malformed options via resolveOptions', () => {
+			const badTrace = captureError(() =>
+				Reflect.apply(createProgramManager, undefined, [{ trace: 'no' }]),
+			)
+			expect(badTrace).toBeInstanceOf(ContractError)
+			expect(badTrace).toMatchObject({ code: 'bound' })
+			const badPrograms = captureError(() =>
+				Reflect.apply(createProgramManager, undefined, [{ programs: 'bad' }]),
+			)
+			expect(badPrograms).toBeInstanceOf(ContractError)
+			expect(badPrograms).toMatchObject({ code: 'bound' })
+			const unknownKey = captureError(() =>
+				Reflect.apply(createProgramManager, undefined, [{ extra: true }]),
+			)
+			expect(unknownKey).toBeInstanceOf(ContractError)
+			expect(unknownKey).toMatchObject({ code: 'structure' })
+		})
+
+		it('compiles a foreign definition carrying extra keys under validate: false and keeps it under its id', () => {
+			const foreign = { ...buildStandardProgramDefinition('foreign'), extra: 'kept?' }
+			const manager = createProgramManager({ validate: false, programs: [foreign] })
+			try {
+				expect(manager.count).toBe(1)
+				expect(manager.has('foreign')).toBe(true)
+				expect(manager.program('foreign')?.execute(eligibleSubject).status).toBe('eligible')
+				expect(manager.snapshot().validate).toBe(false)
+			} finally {
+				manager.destroy()
+			}
 		})
 
 		it('throws DEFINITION and fires destroy for non-record or missing-qualification seed items', () => {
@@ -427,9 +450,143 @@ describe('ProgramManager', () => {
 		})
 
 		it('rejects malformed snapshot options through resolveOptions', () => {
-			expect(
-				captureError(() => Reflect.apply(createProgramManager, undefined, [{ snapshot: {} }])),
-			).toBeDefined()
+			const malformed = captureError(() =>
+				Reflect.apply(createProgramManager, undefined, [{ snapshot: {} }]),
+			)
+			expect(malformed).toBeInstanceOf(ContractError)
+			expect(malformed).toMatchObject({ code: 'bound' })
+		})
+	})
+
+	describe('compiled-id index and hostile definitions', () => {
+		it('keeps insertion order across add, remove, and re-add', () => {
+			const manager = createProgramManager({
+				programs: ['a', 'b', 'c'].map((id) => buildStandardProgramDefinition(id)),
+			})
+			try {
+				expect(manager.remove('b')).toBe(true)
+				manager.add(buildStandardProgramDefinition('b'))
+				expect(manager.programs().map((program) => program.id)).toEqual(['a', 'c', 'b'])
+				expect(manager.snapshot().programs.map((program) => program.id)).toEqual(['a', 'c', 'b'])
+				const removed = createRecorder<readonly [id: string]>()
+				manager.emitter.on('remove', removed.handler)
+				manager.remove()
+				expect(removed.calls.map(([id]) => id)).toEqual(['a', 'c', 'b'])
+				expect(manager.count).toBe(0)
+			} finally {
+				manager.destroy()
+			}
+		})
+
+		it('keys a getter-backed id by the id the program compiled, never a second read', () => {
+			const reads: string[] = []
+			const hostile = buildStandardProgramDefinition('placeholder')
+			Object.defineProperty(hostile, 'id', {
+				enumerable: true,
+				get() {
+					reads.push('read')
+					return reads.length === 1 ? 'fresh' : 'taken'
+				},
+			})
+			const manager = createProgramManager({ programs: [buildStandardProgramDefinition('taken')] })
+			try {
+				const added = manager.add(hostile)
+				expect(added.id).toBe('fresh')
+				expect(manager.has('fresh')).toBe(true)
+				expect(manager.program('fresh')).toBe(added)
+				expect(manager.count).toBe(2)
+				expect(manager.programs().map((program) => program.id)).toEqual(['taken', 'fresh'])
+				expect(manager.remove('fresh')).toBe(true)
+				expect(manager.has('fresh')).toBe(false)
+			} finally {
+				manager.destroy()
+			}
+		})
+
+		it('rejects a duplicate found after compilation without firing remove, and keeps the original', () => {
+			const hostile = buildStandardProgramDefinition('placeholder')
+			Object.defineProperty(hostile, 'id', { enumerable: true, get: () => 'taken' })
+			const original = buildStandardProgramDefinition('taken')
+			const manager = createProgramManager({ programs: [original] })
+			const removed = createRecorder<readonly [id: string]>()
+			const added = createRecorder<readonly [id: string]>()
+			manager.emitter.on('remove', removed.handler)
+			manager.emitter.on('add', added.handler)
+			try {
+				const kept = manager.program('taken')
+				expect(captureError(() => manager.add(hostile))).toMatchObject({
+					code: 'DUPLICATE',
+					context: 'taken',
+				})
+				expect(removed.count).toBe(0)
+				expect(added.count).toBe(0)
+				expect(manager.count).toBe(1)
+				expect(manager.program('taken')).toBe(kept)
+				expect(kept?.execute(eligibleSubject).status).toBe('eligible')
+			} finally {
+				manager.destroy()
+			}
+		})
+
+		it('refuses a Proxy definition before any trap reads it', () => {
+			const traps: string[] = []
+			const proxy = new Proxy(buildStandardProgramDefinition('proxied'), {
+				get(target, key, receiver) {
+					traps.push(`get:${String(key)}`)
+					return Reflect.get(target, key, receiver)
+				},
+				has(target, key) {
+					traps.push(`has:${String(key)}`)
+					return Reflect.has(target, key)
+				},
+				ownKeys(target) {
+					traps.push('ownKeys')
+					return Reflect.ownKeys(target)
+				},
+				getOwnPropertyDescriptor(target, key) {
+					traps.push(`descriptor:${String(key)}`)
+					return Reflect.getOwnPropertyDescriptor(target, key)
+				},
+				getPrototypeOf(target) {
+					traps.push('getPrototypeOf')
+					return Reflect.getPrototypeOf(target)
+				},
+				set(target, key, value, receiver) {
+					traps.push(`set:${String(key)}`)
+					return Reflect.set(target, key, value, receiver)
+				},
+				defineProperty(target, key, descriptor) {
+					traps.push(`defineProperty:${String(key)}`)
+					return Reflect.defineProperty(target, key, descriptor)
+				},
+				deleteProperty(target, key) {
+					traps.push(`deleteProperty:${String(key)}`)
+					return Reflect.deleteProperty(target, key)
+				},
+				isExtensible(target) {
+					traps.push('isExtensible')
+					return Reflect.isExtensible(target)
+				},
+				preventExtensions(target) {
+					traps.push('preventExtensions')
+					return Reflect.preventExtensions(target)
+				},
+				setPrototypeOf(target, prototype) {
+					traps.push('setPrototypeOf')
+					return Reflect.setPrototypeOf(target, prototype)
+				},
+			})
+			const manager = createProgramManager()
+			try {
+				expect(captureError(() => manager.add(proxy))).toMatchObject({ code: 'DEFINITION' })
+				expect(captureError(() => createProgramManager({ programs: [proxy] }))).toMatchObject({
+					code: 'DEFINITION',
+				})
+				expect(traps).toEqual([])
+				expect(manager.count).toBe(0)
+			} finally {
+				manager.destroy()
+			}
 		})
 	})
 })
