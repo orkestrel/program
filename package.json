@@ -1,6 +1,6 @@
 {
 	"name": "@orkestrel/program",
-	"version": "0.0.30",
+	"version": "0.0.31",
 	"description": "A program composition layer that orchestrates @orkestrel/qualifier and @orkestrel/rater into one execute workflow with notices, authority, status, dispositions, and batch aggregation. Part of the @orkestrel line.",
 	"keywords": [
 		"aggregate",
@@ -80,9 +80,9 @@
 	"dependencies": {
 		"@orkestrel/contract": "^0.0.29",
 		"@orkestrel/emitter": "^0.0.21",
-		"@orkestrel/qualifier": "^0.0.31",
-		"@orkestrel/rater": "^0.0.31",
-		"@orkestrel/reason": "^0.0.27"
+		"@orkestrel/qualifier": "^0.0.32",
+		"@orkestrel/rater": "^0.0.32",
+		"@orkestrel/reason": "^0.0.28"
 	},
 	"devDependencies": {
 		"@microsoft/api-extractor": "^7.60.2",
