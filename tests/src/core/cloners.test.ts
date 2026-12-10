@@ -9,6 +9,8 @@ import {
 	copyRecord,
 	copyRefusal,
 } from '@src/core'
+import type { AuditFault } from '@orkestrel/contract'
+import type { ReasonRefusal } from '@orkestrel/reason'
 import { createQualifier, isQualificationResult } from '@orkestrel/qualifier'
 import { createRater, isRatingResult } from '@orkestrel/rater'
 import { createCheck, REASON_REFUSAL_CAUSES } from '@orkestrel/reason'
@@ -26,6 +28,25 @@ import {
 	standardQualification,
 	standardRating,
 } from '../../setup.js'
+
+describe('typed overloads', () => {
+	it('copies a typed fault into a fresh deeply equal fault', () => {
+		const fault: AuditFault = { reason: 'extra', path: ['a', 'b'] }
+		const copy: AuditFault = copyFault(fault)
+		expect(copy).toEqual(fault)
+		expect(copy).not.toBe(fault)
+		expect(copy.path).not.toBe(fault.path)
+	})
+
+	it('copies a typed refusal into a fresh deeply equal refusal with fresh path and field lists', () => {
+		const refusal: ReasonRefusal = { cause: 'depth', path: ['gates'], field: ['age'], depth: 10 }
+		const copy: ReasonRefusal = copyRefusal(refusal)
+		expect(copy).toEqual(refusal)
+		expect(copy).not.toBe(refusal)
+		expect(copy.path).not.toBe(refusal.path)
+		expect(copy.field).not.toBe(refusal.field)
+	})
+})
 
 describe('copyFault', () => {
 	it('copies a plain record whole, its hidden member and its symbol among the rest', () => {

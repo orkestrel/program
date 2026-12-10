@@ -96,8 +96,10 @@ import { ProgramBatch } from './ProgramBatch.js'
  * qualifier and rater instances share that engine. A definition failure during
  * construction (an invalid definition under `options.validate`) tears down
  * whatever the constructor had already allocated before throwing. Construction
- * snapshots the caller's definition once, runs the always-on assertions against
- * that snapshot, and seals its plain-object graph before exposure. A `Map`, `Set`,
+ * refuses a non-object first, clones the caller's definition before reading or
+ * inspecting it (so a `Proxy` fails before any trap runs), verifies the original
+ * definition is a plain record, runs the always-on assertions against the cloned
+ * snapshot, and seals its plain-object graph before exposure. A `Map`, `Set`,
  * or `Date` reached through a reason `Check.value` is cloned but remains mutable
  * because its contents live in internal slots. Uncloneable values and non-empty
  * typed arrays are refused with `ProgramError('DEFINITION')` and the host error
@@ -133,8 +135,9 @@ export class Program implements ProgramInterface {
 	 *
 	 * @param definition - The authored program definition
 	 * @param options - Optional injected qualifier, rater, engine, validation, trace, and emitter hooks
-	 * @throws {@link ProgramError} Thrown when the definition cannot be cloned or
-	 * sealed, or when validation is enabled and the definition fails
+	 * @throws {@link ProgramError} Thrown when the definition is no object, cannot
+	 * be cloned (a `Proxy` fails here before any trap runs), is no plain record, or
+	 * cannot be sealed, or when validation is enabled and the definition fails
 	 * (`'DEFINITION'`).
 	 * @throws {@link ProgramError} Thrown when a ruling or notice scope names no
 	 * rating line (`'MISSING'`).
@@ -181,7 +184,7 @@ export class Program implements ProgramInterface {
 		)
 		this.#emitter = new Emitter(pickDefined({ on: resolved.on, error: resolved.error }))
 		const prepared = attempt(() => {
-			if (typeof definition !== 'object' || definition === null) {
+			if (!isObject(definition)) {
 				throw new ProgramError('DEFINITION', 'Program definition must be a record')
 			}
 			const cloned = attempt(() => structuredClone(definition))
@@ -193,10 +196,10 @@ export class Program implements ProgramInterface {
 					cloned.error,
 				)
 			}
-			const candidate = cloned.value
-			if (!isRecord(candidate)) {
+			if (!isRecord(definition)) {
 				throw new ProgramError('DEFINITION', 'Program definition must be a record')
 			}
+			const candidate = cloned.value
 			if (
 				!isString(candidate.id) ||
 				!isString(candidate.name) ||

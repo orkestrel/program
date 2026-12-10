@@ -557,6 +557,50 @@ describe('Program', () => {
 			expect(captureError(() => createProgram(definition))).toMatchObject({ code: 'DEFINITION' })
 		})
 
+		it('refuses a class instance whose fields are a valid definition as DEFINITION', () => {
+			class Carrier {
+				readonly id = standardProgramDefinition.id
+				readonly name = standardProgramDefinition.name
+				readonly qualification = standardProgramDefinition.qualification
+				readonly rating = standardProgramDefinition.rating
+			}
+			const error = captureError(() =>
+				Reflect.apply(createProgram, undefined, [new Carrier(), undefined]),
+			)
+			expect(isProgramError(error)).toBe(true)
+			expect(error).toMatchObject({
+				code: 'DEFINITION',
+				message: 'Program definition must be a record',
+			})
+		})
+
+		it('refuses a prototype-carrying object whose own fields are a valid definition as DEFINITION', () => {
+			const carrier: object = Object.create({})
+			Object.assign(carrier, standardProgramDefinition)
+			const error = captureError(() =>
+				Reflect.apply(createProgram, undefined, [carrier, undefined]),
+			)
+			expect(isProgramError(error)).toBe(true)
+			expect(error).toMatchObject({
+				code: 'DEFINITION',
+				message: 'Program definition must be a record',
+			})
+		})
+
+		it.each([
+			['Date', new Date(0)],
+			['Array', []],
+			['Map', new Map()],
+			['RegExp', /definition/u],
+		])('refuses a %s as DEFINITION', (_label, value) => {
+			const error = captureError(() => Reflect.apply(createProgram, undefined, [value, undefined]))
+			expect(isProgramError(error)).toBe(true)
+			expect(error).toMatchObject({
+				code: 'DEFINITION',
+				message: 'Program definition must be a record',
+			})
+		})
+
 		it('is deterministic and leaves the caller subject unmutated', () => {
 			const program = createProgram(standardProgramDefinition)
 			const subject = cloneSubject(eligibleSubject)

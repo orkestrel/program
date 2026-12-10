@@ -298,9 +298,9 @@ export class ProgramManager implements ProgramManagerInterface {
 	 */
 	add(definition: ProgramDefinition): ProgramInterface {
 		this.#alive()
-		// Compile first: `Program` refuses a non-object by `typeof` and clones the definition before
-		// it reads or inspects it, so no Proxy trap runs, and the duplicate check reads the id the
-		// program froze.
+		// Compile first: `Program` refuses a non-object first, clones the definition before it reads
+		// or inspects it (so no Proxy trap runs), verifies the original is a plain record, and the
+		// duplicate check reads the id the program froze.
 		const program = createProgram(definition, {
 			qualifier: this.#qualifier,
 			rater: this.#rater,

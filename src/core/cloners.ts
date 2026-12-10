@@ -1,5 +1,7 @@
 import type { QualificationResult } from '@orkestrel/qualifier'
 import type { RatingResult } from '@orkestrel/rater'
+import type { AuditFault } from '@orkestrel/contract'
+import type { ReasonRefusal } from '@orkestrel/reason'
 import { attempt, isArray, isObject, isRecord, isString } from '@orkestrel/contract'
 import { cloneList, cloneMembers, isQualificationResult } from '@orkestrel/qualifier'
 import { isRatingResult } from '@orkestrel/rater'
@@ -43,6 +45,8 @@ export function copyRecord(value: unknown): unknown {
  * copyFault({ reason: 'extra', path: ['stray'] }) // equal, and fresh
  * ```
  */
+export function copyFault(value: AuditFault): AuditFault
+export function copyFault(value: unknown): unknown
 export function copyFault(value: unknown): unknown {
 	return isRecord(value) ? copyRecord(value) : value
 }
@@ -81,6 +85,8 @@ export function copyCheck(value: unknown): unknown {
  * copyRefusal({ cause: 'depth', path: ['gates'], depth: 10 }) // equal, and fresh
  * ```
  */
+export function copyRefusal(value: ReasonRefusal): ReasonRefusal
+export function copyRefusal(value: unknown): unknown
 export function copyRefusal(value: unknown): unknown {
 	return cloneMembers(
 		value,

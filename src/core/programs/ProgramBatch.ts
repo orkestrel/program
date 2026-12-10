@@ -16,10 +16,12 @@ import {
 	defaultOption,
 	isBoolean,
 	isFiniteNumber,
+	isString,
 	resolveField,
 	resolveOptions,
 } from '@orkestrel/contract'
 import { formatField } from '@orkestrel/reason'
+import { copyFault, copyRefusal } from '../cloners.js'
 import { assertProgramSubject, formatGroupKey } from '../helpers.js'
 
 /**
@@ -30,7 +32,8 @@ import { assertProgramSubject, formatGroupKey } from '../helpers.js'
  * Every mutable counter, sum buffer, slot list, and log of one `execute(subjects)`
  * or `stream(subjects)` invocation lives in `#` fields of this per-call entity
  * so yielding generators carry no loose mutable records or array cells across steps.
- * `summary()` and the snapshot accessors return fresh arrays and records, so a returned
+ * `record(...)` copies inbound refusals, faults, repairs, and defaulted paths on intake,
+ * and `summary()` and the snapshot accessors return fresh arrays and records, so a returned
  * value never changes after a later `record(...)` or `prepare(...)`.
  *
  * @example
@@ -381,7 +384,7 @@ export class ProgramBatch implements ProgramBatchInterface {
 		if (!result.success && result.refusals.length === 0 && result.faults.length === 0) {
 			this.#silent = true
 		}
-		for (const refusal of result.refusals) this.#refusals.push(refusal)
+		for (const refusal of result.refusals) this.#refusals.push(copyRefusal(refusal))
 		this.#appendUniqueFaults(this.#faults, this.#seenFaults, result.faults)
 		this.#appendUniqueFaults(this.#repairs, this.#seenRepairs, result.repairs)
 		this.#appendUniqueFields(this.#defaulted, this.#seenDefaulted, result.defaulted)
@@ -411,10 +414,10 @@ export class ProgramBatch implements ProgramBatchInterface {
 	 * ```
 	 */
 	summary(gate?: ProgramBatchGate): AggregateSummary {
-		const refusals: ReasonRefusal[] = [...this.#refusals]
+		const refusals: ReasonRefusal[] = this.#refusals.map((refusal) => copyRefusal(refusal))
 		const trace: string[] = [...this.#trace]
 		if (gate !== undefined) {
-			for (const refusal of gate.refusals) refusals.push(refusal)
+			for (const refusal of gate.refusals) refusals.push(copyRefusal(refusal))
 			if (gate.trace && gate.resolved !== undefined) {
 				for (const entry of gate.resolved.trace) trace.push(entry)
 			}
@@ -431,9 +434,9 @@ export class ProgramBatch implements ProgramBatchInterface {
 			success: refusals.length === 0 && this.#faults.length === 0,
 			trace,
 			refusals,
-			faults: [...this.#faults],
-			repairs: [...this.#repairs],
-			defaulted: [...this.#defaulted],
+			faults: this.#faults.map((fault) => copyFault(fault)),
+			repairs: this.#repairs.map((repair) => copyFault(repair)),
+			defaulted: this.#defaulted.map((path) => (isString(path) ? path : [...path])),
 		}
 	}
 
@@ -528,7 +531,7 @@ export class ProgramBatch implements ProgramBatchInterface {
 			const path = formatField(item.path)
 			if (!seen.has(path)) {
 				seen.add(path)
-				target.push(item)
+				target.push(copyFault(item))
 			}
 		}
 	}
@@ -538,7 +541,7 @@ export class ProgramBatch implements ProgramBatchInterface {
 			const path = formatField(item)
 			if (!seen.has(path)) {
 				seen.add(path)
-				target.push(item)
+				target.push(isString(item) ? item : [...item])
 			}
 		}
 	}

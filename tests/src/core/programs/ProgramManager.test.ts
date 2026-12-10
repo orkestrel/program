@@ -50,6 +50,47 @@ describe('ProgramManager', () => {
 			manager.destroy()
 		})
 
+		it('cleans up the unregistered duplicate without a remove event and keeps borrowed deps and the original usable', () => {
+			const engine = createReason({
+				reasoners: [createQuantitativeReasoner(), createLogicalReasoner()],
+				bail: false,
+			})
+			const qualifier = createQualifier({ engine })
+			const rater = createRater({ engine })
+			const added = createRecorder<readonly [id: string]>()
+			const removed = createRecorder<readonly [id: string]>()
+			const manager = createProgramManager({
+				qualifier,
+				rater,
+				engine,
+				on: { add: added.handler, remove: removed.handler },
+			})
+			try {
+				const original = manager.add(standardProgramDefinition)
+				expect(added.count).toBe(1)
+
+				expect(captureError(() => manager.add(standardProgramDefinition))).toMatchObject({
+					code: 'DUPLICATE',
+					context: 'standard',
+				})
+
+				// The discarded duplicate was never registered, so it fires no manager event.
+				expect(added.count).toBe(1)
+				expect(removed.count).toBe(0)
+				expect(manager.count).toBe(1)
+				expect(manager.program('standard')).toBe(original)
+				// Its teardown releases nothing borrowed: the original and every injected dep stay live.
+				expect(original.execute(eligibleSubject).status).toBe('eligible')
+				expect(qualifier.qualify(eligibleSubject, standardQualification).success).toBe(true)
+				expect(rater.rate(standardRating.lines, eligibleSubject).success).toBe(true)
+			} finally {
+				manager.destroy()
+				qualifier.destroy()
+				rater.destroy()
+				engine.destroy()
+			}
+		})
+
 		it('throws DEFINITION when validation is enabled', () => {
 			const manager = createProgramManager()
 			expect(

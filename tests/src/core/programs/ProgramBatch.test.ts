@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ContractError } from '@orkestrel/contract'
+import { ContractError, isArray } from '@orkestrel/contract'
 import { createSubjectDoor } from '@orkestrel/reason'
 import type { Subject } from '@orkestrel/reason'
 import { captureError, createRecorder } from '@orkestrel/test'
@@ -387,5 +387,55 @@ describe('ProgramBatch', () => {
 			{ cause: 'unread', path: ['aggregate'] },
 			{ cause: 'silent', path: ['aggregate'] },
 		])
+	})
+
+	it('shares no refusal, fault, repair, or defaulted path with the recorded result or a returned summary', () => {
+		const batch = new ProgramBatch(standardProgramDefinition)
+		const result: ProgramResult = {
+			...tracedResult,
+			success: false,
+			refusals: [{ cause: 'depth', path: ['gates'], field: ['age'], depth: 3 }],
+			faults: [{ reason: 'hidden', path: ['secret'] }],
+			repairs: [{ reason: 'extra', path: ['stray'] }],
+			defaulted: [['mode']],
+		}
+		batch.advance()
+		batch.record(result, eligibleSubject)
+
+		// A caller mutating the recorded result afterwards never reaches the batch.
+		for (const path of [
+			result.refusals[0]?.path,
+			result.refusals[0]?.field,
+			result.faults[0]?.path,
+			result.repairs[0]?.path,
+			result.defaulted[0],
+		].filter((candidate): candidate is readonly string[] => isArray(candidate))) {
+			Reflect.set(path, 0, 'tampered')
+		}
+		const expected = {
+			refusals: [{ cause: 'depth', path: ['gates'], field: ['age'], depth: 3 }],
+			faults: [{ reason: 'hidden', path: ['secret'] }],
+			repairs: [{ reason: 'extra', path: ['stray'] }],
+			defaulted: [['mode']],
+		}
+		const first = batch.summary()
+		expect(first).toMatchObject(expected)
+
+		// A caller mutating a returned summary never reaches the batch or a later summary.
+		expect(batch.summary().refusals[0]).not.toBe(first.refusals[0])
+		expect(batch.summary().refusals[0]?.path).not.toBe(first.refusals[0]?.path)
+		expect(batch.summary().faults[0]).not.toBe(first.faults[0])
+		expect(batch.summary().repairs[0]).not.toBe(first.repairs[0])
+		expect(batch.summary().defaulted[0]).not.toBe(first.defaulted[0])
+		for (const path of [
+			first.refusals[0]?.path,
+			first.refusals[0]?.field,
+			first.faults[0]?.path,
+			first.repairs[0]?.path,
+			first.defaulted[0],
+		].filter((candidate): candidate is readonly string[] => isArray(candidate))) {
+			Reflect.set(path, 0, 'tampered')
+		}
+		expect(batch.summary()).toMatchObject(expected)
 	})
 })
