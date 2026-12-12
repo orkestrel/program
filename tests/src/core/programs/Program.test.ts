@@ -92,7 +92,7 @@ import {
 	conditionalAuthority,
 	conditionalProgramDefinition,
 	conditionalSubject,
-	cloneSubject,
+	copySubject,
 	createFixedEngine,
 	createFixedQualifier,
 	createFixedRater,
@@ -603,7 +603,7 @@ describe('Program', () => {
 
 		it('is deterministic and leaves the caller subject unmutated', () => {
 			const program = createProgram(standardProgramDefinition)
-			const subject = cloneSubject(eligibleSubject)
+			const subject = copySubject(eligibleSubject)
 			const first = program.execute(subject)
 			const second = program.execute(subject)
 			expect(first).toEqual(second)
@@ -702,7 +702,7 @@ describe('Program', () => {
 	describe('batch aggregates', () => {
 		it('computes sums, groups, tallies, gates, order, and zero batches without mutation', () => {
 			const program = createProgram(batchAggregateProgramDefinition)
-			const subjects = batchSubjects.map((subject) => cloneSubject(subject))
+			const subjects = batchSubjects.map((subject) => copySubject(subject))
 			const result = program.execute(subjects)
 			expect(result.count).toBe(3)
 			expect(result.sums.amount).toBe(60)

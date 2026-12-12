@@ -1297,7 +1297,7 @@ export function buildCarrierProgram(): ProgramDefinition {
 	})
 }
 
-export function cloneSubject(subject: Subject): Subject {
+export function copySubject(subject: Subject): Subject {
 	return { ...subject }
 }
 

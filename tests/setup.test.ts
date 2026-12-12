@@ -80,7 +80,7 @@ import {
 	cleanAuthority,
 	buildQualificationResult,
 	buildStandardProgramDefinition,
-	cloneSubject,
+	copySubject,
 	coastalReferralSubject,
 	conditionalAuthority,
 	conditionalProgramDefinition,
@@ -369,9 +369,9 @@ describe('recordEvents', () => {
 	})
 })
 
-describe('cloneSubject', () => {
+describe('copySubject', () => {
 	it('returns a distinct copy a mutation cannot reach the original through', () => {
-		const clone = cloneSubject(eligibleSubject)
+		const clone = copySubject(eligibleSubject)
 
 		expect(clone).not.toBe(eligibleSubject)
 		expect(clone).toEqual(eligibleSubject)
@@ -383,7 +383,7 @@ describe('cloneSubject', () => {
 		const nested = { sums: { amount: 1 } }
 		const subject: Subject = { id: 'nested', nested }
 
-		expect(cloneSubject(subject).nested).toBe(nested)
+		expect(copySubject(subject).nested).toBe(nested)
 	})
 })
 
