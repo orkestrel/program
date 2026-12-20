@@ -45,7 +45,6 @@ import {
 	createContract,
 	isArray,
 	isObject,
-	isRecord,
 	isString,
 	numberShape,
 	objectShape,
@@ -114,7 +113,7 @@ import {
 	projectValue,
 	REASON_REFUSAL_CAUSES,
 } from '@orkestrel/reason'
-import { createRecorder } from '@orkestrel/test'
+import { collectTexts, createRecorder } from '@orkestrel/test'
 import { buildAggregateDefinition, buildNotice, buildProgramDefinition } from '@src/core'
 
 class FixedReason implements ReasonInterface {
@@ -2163,22 +2162,6 @@ export const REFUSED_PROGRAMS: Readonly<Record<ReasonRefusalCause, () => OwnedPr
 		silent: () => runAuthorityAnswer({ success: false, conclusion: 'unread', rules: [] }),
 	})
 
-/** Collects every string a value holds, the keys of its records included when asked. */
-export function collectTexts(
-	value: unknown,
-	keyed: boolean,
-	omitted: readonly string[] = [],
-): readonly string[] {
-	if (isString(value)) return [value]
-	if (isArray<unknown>(value)) {
-		return value.flatMap((entry) => collectTexts(entry, keyed, omitted))
-	}
-	if (!isRecord(value)) return []
-	return Object.entries(value).flatMap(([key, entry]) =>
-		omitted.includes(key) ? [] : [...(keyed ? [key] : []), ...collectTexts(entry, keyed, omitted)],
-	)
-}
-
 /** Collects every message text a program authors, each token trimmed. */
 export function collectTemplates(definition: ProgramDefinition): readonly string[] {
 	const { qualification, notices, authority, aggregate } = definition
@@ -2231,8 +2214,8 @@ export function scanOwnedTexts(run: OwnedProgramRun): readonly string[] {
 	const { definition, result } = run
 	const templates = collectTemplates(definition)
 	const held = new Set([
-		...collectTexts(definition, true),
-		...collectTexts(run.subject, true),
+		...collectTexts(definition, { keyed: true }),
+		...collectTexts(run.subject, { keyed: true }),
 		...templates.flatMap((text) =>
 			[...text.matchAll(/\{\{([^{}]+)\}\}/g)].flatMap((match) => (match[1] ?? '').split('.')),
 		),
@@ -2256,20 +2239,14 @@ export function scanOwnedTexts(run: OwnedProgramRun): readonly string[] {
 	].flatMap(({ message }) => (message === undefined ? [] : [message]))
 	const rebuilt = messages.map((message) =>
 		message
-			.map((part) => (isString(part) ? part : `{{${collectTexts(part.field, false).join('.')}}}`))
+			.map((part) => (isString(part) ? part : `{{${collectTexts(part.field).join('.')}}}`))
 			.join(''),
 	)
 	const texts = [
-		...collectTexts(result, false, ['trace', 'faults', 'repairs', 'message']),
+		...collectTexts(result, { exclude: ['trace', 'faults', 'repairs', 'message'] }),
 		// A refusal's `message` is text, and a determination's is its parts.
-		...collectTexts(
-			collectResultRefusals(result).map((refusal) => refusal.message),
-			false,
-		),
-		...collectTexts(
-			messages.flatMap((message) => message.filter((part) => !isString(part))),
-			false,
-		),
+		...collectTexts(collectResultRefusals(result).map((refusal) => refusal.message)),
+		...collectTexts(messages.flatMap((message) => message.filter((part) => !isString(part)))),
 		...singles.flatMap((single) => Object.keys(single.qualification.scopes)),
 	]
 	return [

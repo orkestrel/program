@@ -51,7 +51,6 @@ import {
 	buildTotalProgram,
 	collectResultRefusals,
 	collectTemplates,
-	collectTexts,
 	requireVerdict,
 	runAuthorityAnswer,
 	runForeignRefusal,
@@ -708,12 +707,6 @@ describe('the owned runs', () => {
 		expect(runForeignRefusal('unsolved').result.refusals.map(({ cause }) => cause)).toEqual([
 			'unsolved',
 		])
-	})
-
-	it('collects texts at every depth, their keys when asked, and none under an omitted key', () => {
-		const value = { a: 'x', b: [{ c: 'y' }, 1, null], trace: ['z'] }
-		expect(collectTexts(value, false)).toEqual(['x', 'y', 'z'])
-		expect(collectTexts(value, true, ['trace'])).toEqual(['a', 'x', 'b', 'c', 'y'])
 	})
 
 	it('collects every authored message, its tokens trimmed', () => {
